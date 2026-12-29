@@ -7,6 +7,8 @@ const path = require('node:path')
 let root, map, article
 const seattle = [-122.335, 47.605]
 const london = [-0.128, 51.507]
+const geo = '**/w/api.php*generator=geosearch*'
+const dbpedia = 'https://dbpedia.org/sparql**'
 const find = '#findWikis button'
 const search = '.searchButton.rightIcons'
 const results = '.typeahead .name'
@@ -157,58 +159,239 @@ async function stress(browser) {
   console.log('PASS NAV-06 MAP-01 SAVE-01')
 }
 
+function page(pageid, title, [lon, lat]) {
+  return {pageid, title, description: 'Short description', coordinates: [{lon, lat}]}
+}
+
 async function race(browser) {
   const p = await setup(browser)
   let release
   const stalled = new Promise(resolve => { release = resolve })
-  const queries = []
-  await p.route('https://dbpedia.org/sparql**', async route => {
-    const query = new URL(route.request().url()).searchParams.get('query')
-    queries.push(query)
-    if (queries.length === 1) {
+  let fallback = false
+  await p.route(dbpedia, async route => {
+    fallback = true
+    await stalled
+    await route.fulfill({headers, json: rows('Seattle', seattle, 5)})
+  })
+  const boxes = []
+  await p.route(geo, async route => {
+    const box = new URL(route.request().url()).searchParams.get('ggsbbox').split('|').map(Number)
+    boxes.push(box)
+    if (boxes.length === 1) {
       await stalled
-      return route.fulfill({headers, json: rows('Seattle', seattle, 5)})
     }
-    return route.fulfill({headers, json: rows('London', london, 1)})
+    await route.fulfill({headers, json: {query: {pages: {10: page(10, 'London', london)}}}})
   })
   await p.goto(map)
   await choose(p, 'Seattle')
   await inCity(p, seattle[0])
-  const started = p.waitForRequest('https://dbpedia.org/sparql**')
+  const started = p.waitForRequest(geo)
+  const aborted = p.waitForEvent('requestfailed', {predicate: r => r.url().includes('generator=geosearch')})
   await p.click(find)
   await started
   await choose(p, 'London')
+  await aborted
   await p.tap(find)
   await p.waitForSelector(preview, {timeout: 20000})
   assert.equal(await p.innerText('.explorer h1'), 'London')
-  assert.equal(queries.length, 2)
-  assert.match(queries[1], /\?lng > -0\./)
-  const late = p.waitForResponse('https://dbpedia.org/sparql**')
-  release()
-  await (await late).finished()
-  await p.waitForTimeout(350)
+  assert.equal(boxes.length, 2)
+  assert.ok(boxes[1][1] < london[0] && boxes[1][3] > london[0])
   assert.equal(await p.locator('.card').count(), 1)
-  assert.equal(await p.textContent('.card .title'), 'London 0')
-  // A move can also occur after DBpedia returns but before text enrichment.
-  await p.click('.searchAgain')
-  let resolveExtract
-  const waitForExtract = new Promise(resolve => { resolveExtract = resolve })
-  await p.route('**/w/api.php**', async route => {
-    await waitForExtract
-    await route.fulfill({headers, json: {query: {pages: {}}}})
-  })
-  const enriching = p.waitForRequest('**/w/api.php**')
-  await p.click(find)
-  await enriching
+  assert.equal(await p.textContent('.card .title'), 'London')
+  assert.equal(fallback, false)
+
+  // A move after Wikipedia failed should cancel a pending DBpedia lookup too.
   await choose(p, 'Seattle')
-  const extract = p.waitForResponse('**/w/api.php**')
-  resolveExtract()
-  await (await extract).finished()
   await inCity(p, seattle[0])
+  await p.route(geo, route => route.fulfill({headers, status: 503, body: ''}))
+  const backup = p.waitForRequest(dbpedia)
+  const cancelled = p.waitForEvent('requestfailed', {predicate: r => r.url().includes('dbpedia.org')})
+  await p.click(find)
+  await backup
+  await choose(p, 'London')
+  await cancelled
+  release()
+  await inCity(p, london[0])
   assert.equal(await p.locator('.card').count(), 0)
   assert.ok(await p.isEnabled(find))
   await p.verify()
-  console.log('PASS MAP-02 MAP-03')
+  console.log('PASS MAP-02 MAP-03: superseded Wikipedia and backup requests cancelled')
+}
+
+async function nearby(browser) {
+  const p = await setup(browser)
+  let searches = 0
+  let backups = 0
+  let extracts = 0
+  let resume
+  const hold = new Promise(resolve => { resume = resolve })
+  await p.route(dbpedia, route => {
+    backups++
+    return route.fulfill({headers, json: rows('Backup', seattle, 1)})
+  })
+  const place = page(17187778, 'Seattle tower', seattle)
+  await p.route('**/w/api.php*pageids=17187778*', route => {
+    extracts++
+    return route.fulfill({headers, json: {query: {pages: {
+      17187778: {...place, extract: 'Full introduction'}
+    }}}})
+  })
+  await p.route(geo, async route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.has('picontinue')) {
+      await hold
+      return route.fulfill({headers, json: {query: {pages: {
+        17187778: {...place, thumbnail: {source: './static/icon-lsl.png'}}
+      }}}})
+    }
+    searches++
+    await route.fulfill({headers, json: {
+      continue: {picontinue: 17187778, continue: '||coordinates|description'},
+      query: {pages: {17187778: place, 20: page(20, 'Outside', london), 21: {title: 'No location'}}}
+    }})
+  })
+  await p.goto(map)
+  await choose(p, 'Seattle')
+  await p.tap(find)
+  await p.waitForSelector('.card')
+  assert.equal(await p.locator('.card').count(), 1)
+  assert.equal(await p.textContent('.subtitle'), 'Short description')
+  assert.equal(extracts, 0)
+  assert.equal(await p.locator('.card img').count(), 0)
+  assert.ok(await p.isEnabled(find))
+  resume()
+  await p.waitForSelector('.card img')
+  await p.tap(find)
+  await p.waitForSelector('.card img')
+  await p.tap(preview)
+  await p.waitForFunction(() => document.querySelector('.abstract')?.textContent === 'Full introduction')
+  assert.equal(extracts, 1)
+  assert.equal(searches, 1)
+  assert.equal(backups, 0)
+  await p.verify()
+  console.log('PASS Wikipedia first, lazy photos and text, cache, no DBpedia on success')
+}
+
+async function tiled(browser) {
+  const p = await setup(browser, 1200, 800)
+  await p.addInitScript(() => { localStorage.launchLocation = '47.605,-122.335,11' })
+  const boxes = []
+  let resume
+  const hold = new Promise(resolve => { resume = resolve })
+  let active = 0
+  let peak = 0
+  await p.route(geo, async route => {
+    const box = new URL(route.request().url()).searchParams.get('ggsbbox').split('|').map(Number)
+    boxes.push(box)
+    const n = boxes.length
+    peak = Math.max(peak, ++active)
+    if (n > 1) await hold
+    active--
+    if (n === 2) return route.fulfill({headers, json: {error: {code: 'toobig'}}})
+    const [north, west, south, east] = box
+    const center = [(east + west) / 2, (north + south) / 2]
+    await route.fulfill({headers, json: {query: {pages: {
+      [n]: page(n, 'Tile ' + n, center), 17187778: page(17187778, 'Shared', seattle)
+    }}}})
+  })
+  let backups = 0
+  await p.route(dbpedia, route => {
+    backups++
+    return route.fulfill({headers, json: rows('Backup', seattle, 2)})
+  })
+  await p.goto(map)
+  await p.click(find)
+  await p.waitForSelector('.card')
+  assert.ok(await p.isDisabled(find))
+  await p.click('[aria-label="View article: Tile 1"]')
+  resume()
+  await p.waitForSelector(find + ':enabled')
+  assert.equal(await p.textContent('.reader h3'), 'Tile 1')
+  await p.click('.modalClose')
+  assert.equal(backups, 1)
+  assert.ok(boxes.length >= 2 && boxes.length <= 12)
+  assert.ok(peak <= 2)
+  assert.ok(Math.min(...boxes.map(box => box[1])) < -122.53)
+  assert.ok(Math.max(...boxes.map(box => box[3])) > -122.14)
+  assert.ok(Math.max(...boxes.map(box => box[0])) > 47.69)
+  assert.ok(Math.min(...boxes.map(box => box[2])) < 47.52)
+  const titles = await p.locator('.card .title').allTextContents()
+  assert.equal(titles.length, boxes.length + 1)
+  assert.equal(titles.filter(t => t === 'Shared').length, 1)
+  assert.ok(titles.includes('Backup 1') && !titles.includes('Backup 0'))
+  await p.verify()
+  console.log('PASS wide map, progressive cards, duplicate IDs, partial fallback')
+}
+
+async function backupReader(browser) {
+  const p = await setup(browser)
+  const fallback = rows('Seattle', seattle, 2)
+  for (const row of fallback.results.bindings) {
+    row.label.value = 'Smith Tower'
+    row.link.value = 'https://en.wikipedia.org/wiki/Smith_Tower'
+    row.wikiPageID.value = ''
+    row.image.value = row.thumbnail.value = './static/icon-lsl.png'
+  }
+  await p.route(geo, route => route.fulfill({headers, json: {error: {code: 'unavailable'}}}))
+  await p.route(dbpedia, route => route.fulfill({headers, json: fallback}))
+  await p.route('**/w/api.php*titles=Smith_Tower*', route => route.fulfill({
+    headers, json: {query: {pages: {42: {...page(42, 'Smith Tower', seattle), extract: 'Tower history'}}}}
+  }))
+  await p.goto(map)
+  await choose(p, 'Seattle')
+  await p.tap(find)
+  await p.waitForSelector('.groupBadge')
+  assert.equal(await p.locator('.card').count(), 1)
+  await p.tap(preview)
+  await p.waitForFunction(() => document.querySelector('.abstract')?.textContent === 'Tower history')
+  await links(p, '.articleActions a', map + '?article=42')
+  await p.verify()
+  console.log('PASS grouped backup articles and title-only reader links')
+}
+
+async function recovery(browser) {
+  const p = await setup(browser)
+  let attempts = 0
+  let backups = 0
+  await p.route(geo, route => {
+    attempts++
+    if (attempts === 1) return route.fulfill({headers, status: 503, body: ''})
+    if (attempts === 2) return route.fulfill({headers, json: {batchcomplete: ''}})
+    return route.fulfill({headers, json: {query: {pages: {42: page(42, 'Recovered', seattle)}}}})
+  })
+  await p.route(dbpedia, route => {
+    backups++
+    return route.fulfill({headers, status: 503, body: ''})
+  })
+  await p.goto(map)
+  await choose(p, 'Seattle')
+  await p.tap(find)
+  await p.waitForSelector('.notice')
+  assert.ok(await p.isEnabled(find))
+  await p.tap(find)
+  await p.waitForSelector('.empty')
+  assert.equal(await p.locator('.notice').count(), 0)
+  await p.tap('[aria-label="Zoom in"]')
+  await p.tap(find)
+  await p.waitForSelector('.card')
+  assert.equal(await p.innerText('.title'), 'Recovered')
+  assert.equal(attempts, 3)
+  assert.equal(backups, 2)
+  await p.verify()
+
+  const wide = await setup(browser)
+  await wide.addInitScript(() => { localStorage.launchLocation = '47.605,-122.335,6' })
+  let requests = 0
+  wide.on('request', request => {
+    if (/generator=geosearch|dbpedia.org/.test(request.url())) requests++
+  })
+  await wide.goto(map)
+  await wide.tap(find)
+  await wide.waitForSelector('.notice')
+  assert.match(await wide.innerText('.notice'), /Zoom in/)
+  assert.equal(requests, 0)
+  await wide.verify()
+  console.log('PASS double outage, empty map, retry, request cap')
 }
 
 async function explore(browser) {
@@ -391,7 +574,7 @@ async function run() {
     map = root + '#!/map'
     article = map + '?article=17187778'
     browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-swiftshader']})
-    for (const check of [zoom, sharing, stress, race, touch, startup, explore]) {
+    for (const check of [backupReader, recovery, nearby, tiled, race, zoom, sharing, stress, touch, startup, explore]) {
       await check(browser)
     }
   } finally {

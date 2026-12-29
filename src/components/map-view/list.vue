@@ -73,6 +73,7 @@ export default {
     select(item) {
       this.expanded = false
       this.updateActiveCall(item)
+      this.$emit('locate', item)
     },
     thumb(item) {
       const thumb = item.properties.thumbnail

@@ -3,135 +3,21 @@ import VueResource from 'vue-resource'
 
 import Wiki2Geojson from '../lib/wiki2geojson'
 
-import { nearbyArticles } from '../lib/article'
+import { areaSearch } from '../lib/areaSearch'
 import { highlights } from '../lib/places'
 import Distance from '../lib/Distance'
 
 import storeState  from './store'
 
-let areaRequest = 0
+let activeSearch
 
 Vue.use(VueResource)
 
 
-const wikiAPI = 'https://dbpedia.org/sparql?format=application%2Fsparql-results%2Bjson&default-graph-uri=http://dbpedia.org'
-var wikipediaAPI = "https://en.wikipedia.org/w/api.php"
-var WIKIPEDIA_TITLE_BATCH_SIZE = 50
-
-function getWikipediaTitle(feature) {
-  if (!feature.properties || !feature.properties.link || !feature.properties.link.value) {
-    return null
-  }
-
-  var match = feature.properties.link.value.match(/\/wiki\/(.+)$/)
-
-  if (!match) {
-    return null
-  }
-
-  return decodeURIComponent(match[1]).replace(/_/g, ' ')
-}
-
-function setLiteralValue(item, key, value) {
-  if (item.properties[key]) {
-    item.properties[key].value = value
-  } else {
-    item.properties[key] = {
-      type: 'literal',
-      value: value
-    }
-  }
-}
-
-function addTitleAlias(titleToFeatures, from, to) {
-  if (titleToFeatures[from] && !titleToFeatures[to]) {
-    titleToFeatures[to] = titleToFeatures[from]
-  }
-}
-
-function fetchWikipediaExtracts(features) {
-  var titleToFeatures = {}
-  var titles = []
-
-  features.forEach(function(feature) {
-    var title = getWikipediaTitle(feature)
-
-    if (!title) {
-      return
-    }
-
-    if (!titleToFeatures[title]) {
-      titleToFeatures[title] = []
-      titles.push(title)
-    }
-
-    titleToFeatures[title].push(feature)
-  })
-
-  var requests = []
-
-  for (var i = 0; i < titles.length; i += WIKIPEDIA_TITLE_BATCH_SIZE) {
-    requests.push(Vue.http({
-      url: wikipediaAPI,
-      timeout: 12000,
-      method: 'GET',
-      data: {
-        action: 'query',
-        prop: 'extracts',
-        exlimit: WIKIPEDIA_TITLE_BATCH_SIZE,
-        exintro: 1,
-        explaintext: 1,
-        redirects: 1,
-        format: 'json',
-        origin: '*',
-        titles: titles.slice(i, i + WIKIPEDIA_TITLE_BATCH_SIZE).join('|')
-      }
-    }).then(function(response) {
-      var query = response.data.query || {}
-      var pages = query.pages || {}
-
-      if (query.normalized) {
-        query.normalized.forEach(function(item) {
-          addTitleAlias(titleToFeatures, item.from, item.to)
-        })
-      }
-
-      if (query.redirects) {
-        query.redirects.forEach(function(item) {
-          addTitleAlias(titleToFeatures, item.from, item.to)
-        })
-      }
-
-      Object.keys(pages).forEach(function(pageId) {
-        var page = pages[pageId]
-        var matchedFeatures = titleToFeatures[page.title]
-
-        if (!matchedFeatures) {
-          return
-        }
-
-        matchedFeatures.forEach(function(feature) {
-          if (page.extract) {
-            setLiteralValue(feature, 'abstract', page.extract)
-          }
-
-          if (page.pageid) {
-            setLiteralValue(feature, 'wikiPageID', page.pageid.toString())
-          }
-        })
-      })
-    }))
-  }
-
-  return Promise.all(requests).then(function() {
-    return features
-  }, function() {
-    return features
-  })
-}
+const dbpedia = 'https://dbpedia.org/sparql?format=application%2Fsparql-results%2Bjson&default-graph-uri=http://dbpedia.org'
 
 function groupDuplicateFeatures(features) {
-  var featureByName = {}
+  var featureByName = Object.create(null)
   var groupedFeatures = []
 
   features.forEach(function(feature) {
@@ -260,14 +146,15 @@ export const searchChangeLocation = (store, loc) => {
   store.dispatch('SEARCH_CHANGE_LOCATION', loc)
 }
 
-// Invalidate both the bounds query and the later Wikipedia enrichment step.
 export const cancelAreaRequest = () => {
-  areaRequest++
+  if (activeSearch) activeSearch.cancel()
+  activeSearch = null
   storeState.state.showLoader = false
 }
 
 export const resetWikiData = ({ dispatch }) => {
   cancelAreaRequest()
+  storeState.state.showError = false
   dispatch('RECEIVED_WIKI_GEOJSON', null)
 }
 
@@ -281,74 +168,83 @@ export const gotArticleOnLoad = ({ dispatch }, article) => {
   dispatch('SET_ACTIVE_CALL', article)
   dispatch('RECEIVED_WIKI_GEOJSON', article.geometry ? {
     type: 'FeatureCollection',
+    sharedArticle: true,
     features: [article]
   } : null)
 }
 
-export const getWikiData = ({ dispatch }, map) => {
-    const request = ++areaRequest
-    const bounds = map.getBounds()
-    const south = bounds.getSouth()
-    const west = bounds.getWest()
-    const north = bounds.getNorth()
-    const east = bounds.getEast()
+async function backupArticles(bounds, get) {
+  const south = bounds.getSouth()
+  const west = bounds.getWest()
+  const north = bounds.getNorth()
+  const east = bounds.getEast()
 
-    const query = "SELECT DISTINCT (str(?labelValue) as ?label) ?lat ?lng (str(COALESCE(?abstractValue, ?descriptionValue, \"\")) as ?abstract) ?link ?thumbnail ?image (str(COALESCE(?wikiPageIDValue, \"\")) as ?wikiPageID) "+
-        "WHERE {?res rdfs:label ?labelValue. ?res <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ?lat. ?res "+
-        "<http://www.w3.org/2003/01/geo/wgs84_pos#long> ?lng. ?res foaf:isPrimaryTopicOf ?link. "+
-        "?res <http://dbpedia.org/ontology/thumbnail> ?thumbnail. ?res foaf:depiction ?image. "+
-        "OPTIONAL {?res <http://dbpedia.org/ontology/abstract> ?abstractValue. FILTER (LANG(?abstractValue)='en')} "+
-        "OPTIONAL {?res <http://dbpedia.org/ontology/description> ?descriptionValue. FILTER (LANG(?descriptionValue)='en')} "+
-        "OPTIONAL {?res dbo:wikiPageID ?wikiPageIDValue.} "+
-        "FILTER ((?lng > "+west+" AND ?lng < "+east+" AND ?lat > "+south+" AND ?lat < "+north+") " +
-        "AND LANG(?labelValue)='en' )} ORDER BY ?label Limit 250";
+  const query = "SELECT DISTINCT (str(?labelValue) as ?label) ?lat ?lng (str(COALESCE(?abstractValue, ?descriptionValue, \"\")) as ?abstract) ?link ?thumbnail ?image (str(COALESCE(?wikiPageIDValue, \"\")) as ?wikiPageID) "+
+      "WHERE {?res rdfs:label ?labelValue. ?res <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ?lat. ?res "+
+      "<http://www.w3.org/2003/01/geo/wgs84_pos#long> ?lng. ?res foaf:isPrimaryTopicOf ?link. "+
+      "?res <http://dbpedia.org/ontology/thumbnail> ?thumbnail. ?res foaf:depiction ?image. "+
+      "OPTIONAL {?res <http://dbpedia.org/ontology/abstract> ?abstractValue. FILTER (LANG(?abstractValue)='en')} "+
+      "OPTIONAL {?res <http://dbpedia.org/ontology/description> ?descriptionValue. FILTER (LANG(?descriptionValue)='en')} "+
+      "OPTIONAL {?res dbo:wikiPageID ?wikiPageIDValue.} "+
+      "FILTER ((?lng > "+west+" AND ?lng < "+east+" AND ?lat > "+south+" AND ?lat < "+north+") " +
+      "AND LANG(?labelValue)='en' )} ORDER BY ?label Limit 250";
 
+  const response = await get(dbpedia, {query}, 5500)
+  const rows = response.results.bindings.filter(row =>
+    row.lat && row.lng && row.label && row.label.value && row.link && row.link.value &&
+    row.image && row.thumbnail && Math.abs(parseFloat(row.lat.value)) <= 90 &&
+    Math.abs(parseFloat(row.lng.value)) <= 180)
+  const data = Wiki2Geojson.parse(rows, {Point: ['lat', 'lng']})
+  data.features.forEach(item => {
+    const p = item.properties
+    p.idx = p.label.value
+    p.link.value = p.link.value.replace(/^http:/, 'https:')
+    if (!p.abstract) p.abstract = {value: ''}
+  })
+  return groupDuplicateFeatures(data.features)
+}
 
-    const state = storeState.state
-    state.showError = false
-    state.showTooZoomedOut = map.getZoom() <= 3.3
-    state.showLoader = !state.showTooZoomedOut
-    if (state.showTooZoomedOut) return
+export const getWikiData = async ({ dispatch }, map) => {
+  cancelAreaRequest()
+  const state = storeState.state
+  const bounds = map.getBounds()
+  const search = areaSearch(bounds)
+  state.showError = false
+  state.showTooZoomedOut = search.tooWide || map.getZoom() <= 3.3
+  if (state.showTooZoomedOut) return
 
-    function present(features) {
-      if (request !== areaRequest) return
-      if (state.foundMe) {
-        features.forEach(item => {
-          const [longitude, latitude] = item.geometry.coordinates
-          item.properties.distance = Distance.getDistances({latitude, longitude}, state.myLocation)
-        })
-        features.sort((a, b) => a.properties.distance - b.properties.distance)
-      }
-      state.showLoader = false
-      dispatch('RECEIVED_WIKI_GEOJSON', {type: 'FeatureCollection', features})
-    }
-
-    function fallback() {
-      if (request !== areaRequest) return
-      return nearbyArticles(bounds).then(present, () => {
-        if (request !== areaRequest) return
-        state.showLoader = false
-        state.showError = true
+  activeSearch = search
+  state.showLoader = true
+  const places = []
+  function publish(batch) {
+    if (activeSearch !== search) return
+    if (state.foundMe) {
+      batch.forEach(item => {
+        const [longitude, latitude] = item.geometry.coordinates
+        item.properties.distance = Distance.getDistances({latitude, longitude}, state.myLocation)
       })
     }
+    places.push(...batch)
+    if (state.foundMe) places.sort((a, b) => a.properties.distance - b.properties.distance)
+    dispatch('RECEIVED_WIKI_GEOJSON', {type: 'FeatureCollection', features: places.slice()})
+  }
 
-    Vue.http({
-      url: wikiAPI,
-      timeout: 5500,
-      method: 'GET',
-      data: {query}
-    }).then(response => {
-      if (request !== areaRequest) return
-      const data = Wiki2Geojson.parse(response.data.results.bindings, {
-        Point: ['lat', 'lng'], extra: {active: false, visible: true}
-      })
-      if (!data.features.length) return fallback()
-      data.features.forEach(item => {
-        item.properties.idx = item.properties.label.value
-        item.properties.link.value = item.properties.link.value.replace(/^http:/, 'https:')
-      })
-      return fetchWikipediaExtracts(data.features).then(() => {
-        if (request === areaRequest) present(groupDuplicateFeatures(data.features))
-      })
-    }).catch(fallback)
+  try {
+    await search.search(publish, get => backupArticles(bounds, get))
+    if (activeSearch !== search) return
+    if (!places.length) publish([])
+  } catch (error) {
+    if (activeSearch === search) state.showError = true
+  } finally {
+    if (activeSearch === search) state.showLoader = false
+  }
+
+  if (activeSearch !== search) return
+  try {
+    await search.loadImages()
+  } catch (error) {
+    // Missing thumbnails never invalidate a usable search.
+  } finally {
+    if (activeSearch === search) activeSearch = null
+  }
 }

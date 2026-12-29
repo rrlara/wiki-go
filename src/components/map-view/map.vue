@@ -15,7 +15,7 @@
     </div>
     <button class="layerToggle glass tool" :aria-pressed="dark ? 'true' : 'false'" title="Toggle night map" aria-label="Night map" @click="toggleStyle" :disabled="!readyForSearch"><glyph name="layers"></glyph></button>
     <div id="map" class="map"></div>
-    <list v-if="publicCalls && !collapsed"></list>
+    <list v-if="publicCalls && !collapsed" @locate="locateArticle"></list>
     <div v-if="!publicCalls && readyForSearch && !loading && !queued" class="placeHint glass">
       <glyph name="map-pin"></glyph><span>{{areaName || 'Map view'}}</span>
       <button @click="home" class="icon" aria-label="Explore San Francisco" title="Explore San Francisco"><glyph name="compass"></glyph></button>
@@ -83,15 +83,14 @@ export default {
       this.resetWikiData()
       this.moveTo({center, zoom: 12, duration: 1250})
     },
+    pins() {
+      this.$nextTick(this.positionPins)
+    },
     publicCalls() {
       this.renderResults()
     },
     activeCall(item) {
       if (!this.readyForSearch || !item.geometry) return
-      if (!this.$route.query.article && !this._fromPin) {
-        this._map.panTo(item.geometry.coordinates, {offset: this.offset(), duration: 450})
-      }
-      this._fromPin = false
       this.highlight(item.properties.idx)
     }
   },
@@ -160,8 +159,8 @@ export default {
         if (highlighted) layer.filter = ['==', 'idx', '']
         map.addLayer(layer)
       }
-      circle('wiki-outer', 9, '#ffffff', 0.95)
-      circle('wiki', 6, '#1479f4', 1)
+      circle('wiki-outer', {stops: [[10, 5], [12, 7], [14, 9]]}, '#ffffff', 0.95)
+      circle('wiki', {stops: [[10, 3], [12, 4.5], [14, 6]]}, '#1479f4', 1)
       circle('wiki-outer-hl', 14, '#ffffff', 0.8, true)
       circle('wiki-hl', 10, '#4fc08d', 1, true)
     })
@@ -195,7 +194,10 @@ export default {
 
     map.on('move', () => {
       // A drag or zoom invalidates the pending area, a same-size resize does not.
-      if (this.loading && this._queryView !== this.viewKey()) cancelAreaRequest()
+      if (this._queryView && this._queryView !== this.viewKey()) {
+        cancelAreaRequest()
+        this._queryView = null
+      }
     })
     map.on('moveend', () => {
       // Mapbox 0.24 emits moveend on resize even during a flyTo animation.
@@ -306,7 +308,9 @@ export default {
     },
     viewKey() {
       const center = this._map.getCenter()
-      return [center.lat.toFixed(6), center.lng.toFixed(6), this._map.getZoom().toFixed(4)].join(',')
+      const canvas = this._map.getCanvas()
+      return [center.lat.toFixed(6), center.lng.toFixed(6), this._map.getZoom().toFixed(4),
+        canvas.clientWidth, canvas.clientHeight].join(',')
     },
     getData() {
       if (!this.readyForSearch || this.loading) return
@@ -326,12 +330,11 @@ export default {
       this.$nextTick(this.positionPins)
       const map = this._map
       map.getSource('call-points').setData(data || {type: 'FeatureCollection', features: []})
-      if (data && data.features.length === 1 && data.features[0] === this.activeCall) {
+      if (data && data.sharedArticle) {
         map.jumpTo({center: this.activeCall.geometry.coordinates, zoom: 14})
-        this.highlight(this.activeCall.properties.idx)
-      } else {
-        this.highlight('')
       }
+      const selected = data && data.features.indexOf(this.activeCall) >= 0
+      this.highlight(selected ? this.activeCall.properties.idx : '')
     },
     highlight(id) {
       this._popup.remove()
@@ -340,13 +343,16 @@ export default {
     },
     atPoint(point) {
       if (!this.readyForSearch || !this.publicCalls) return
-      const hit = this._map.queryRenderedFeatures(point, {layers: ['wiki-outer']})[0]
+      const area = [[point.x - 4, point.y - 4], [point.x + 4, point.y + 4]]
+      const hit = this._map.queryRenderedFeatures(area, {layers: ['wiki-outer']})[0]
       // Rendered properties are flattened by Mapbox. Use the original article.
       return hit && this.publicCalls.features.find(item => item.properties.idx === hit.properties.idx)
     },
+    locateArticle(item) {
+      this._map.panTo(item.geometry.coordinates, {offset: this.offset(), duration: 450})
+    },
     selectPin(article) {
       if (this.collapsed) this.$emit('collapse')
-      this._fromPin = this.activeCall !== article
       this.updateActiveCall(article)
       this.$nextTick(() => {
         this.positionPins()

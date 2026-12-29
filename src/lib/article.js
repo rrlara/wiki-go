@@ -19,7 +19,8 @@ export function shareLinks(url, title) {
 
 // The ID on a card comes from Wikipedia. DBpedia does not always have that ID
 // or an English abstract, even for a place that appears in an area search.
-export function loadArticle(id) {
+export function loadArticle(id, title) {
+  const lookup = validId(id) ? {pageids: id} : {titles: title}
   return Vue.http({
     url: 'https://en.wikipedia.org/w/api.php',
     method: 'GET',
@@ -27,7 +28,7 @@ export function loadArticle(id) {
     data: {
       action: 'query', prop: 'extracts|coordinates|pageimages', exintro: 1,
       explaintext: 1, piprop: 'original|thumbnail', pithumbsize: 600,
-      redirects: 1, format: 'json', origin: '*', pageids: id
+      redirects: 1, format: 'json', origin: '*', ...lookup
     }
   }).then(response => {
     const pages = response.data.query && response.data.query.pages
@@ -37,7 +38,7 @@ export function loadArticle(id) {
   })
 }
 
-function toFeature(page) {
+export function toFeature(page) {
   const point = page.coordinates && page.coordinates[0]
   const image = page.thumbnail || page.original
   return {
@@ -55,32 +56,6 @@ function toFeature(page) {
       thumbnail: {value: image ? image.source : ''}
     }
   }
-}
-
-// The geographic Wikipedia endpoint accepts a smaller bounding box than DBpedia.
-export function nearbyArticles(bounds) {
-  const center = bounds.getCenter()
-  const lat = Math.min(0.06, (bounds.getNorth() - bounds.getSouth()) / 2)
-  const lng = Math.min(0.06, (bounds.getEast() - bounds.getWest()) / 2)
-  return Vue.http({
-    url: 'https://en.wikipedia.org/w/api.php',
-    method: 'GET',
-    timeout: 10000,
-    data: {
-      action: 'query', generator: 'geosearch', ggslimit: 50,
-      ggsbbox: [center.lat + lat, center.lng - lng, center.lat - lat, center.lng + lng].join('|'),
-      // Extracts limit the number of places returned. Fetch those when the reader opens.
-      prop: 'coordinates|pageimages|description', colimit: 50, pilimit: 50,
-      piprop: 'thumbnail', pithumbsize: 640,
-      format: 'json', origin: '*'
-    }
-  }).then(response => {
-    if (response.data.error) throw new Error('Area lookup failed')
-    const pages = (response.data.query || {}).pages || {}
-    return Object.keys(pages).map(key => toFeature(pages[key]))
-      .filter(item => item.geometry)
-      .sort((a, b) => Number(!!b.properties.image.value) - Number(!!a.properties.image.value))
-  })
 }
 
 export function copyLink(field) {

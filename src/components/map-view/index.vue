@@ -71,6 +71,7 @@ export default {
   computed: {
     message() {
       if (this.showLocationError) return this.locationErrorMessage
+      if (this.showErrorMsg && this.hasItems) return 'Some places could not load. Search this area again to retry.'
       if (this.showErrorMsg) return 'Could not load articles. Try searching this area again.'
       if (this.showTooZoomedOutMsg) return 'Zoom in or choose a city to find articles.'
       return ''

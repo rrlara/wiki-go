@@ -23,7 +23,7 @@
         <div v-show="copyStatus && copyStatus !== 'Link copied'">
           <p>{{copyStatus}}</p><input id="foo" readonly :value="getUrlToCopy" @focus="$event.target.select()" aria-label="Article link">
         </div>
-        <p class="abstract">{{description || activeCall.properties.abstract.value || (reading ? 'Loading summary...' : 'Read the full article on Wikipedia.')}}</p>
+        <p class="abstract">{{description || activeCall.properties.abstract.value || activeCall.properties.kind || (reading ? 'Loading summary...' : 'Read the full article on Wikipedia.')}}</p>
         <a class="wikiLink" :href="activeCall.properties.link.value" target="_blank" rel="noopener">Read on Wikipedia <glyph name="arrow-up-right"></glyph></a>
         <mini :location="activeCall.geometry.coordinates" v-if="activeCall.geometry && !mapError"></mini>
       </div>
@@ -40,7 +40,7 @@ import Modalimage from './modalimage'
 export default {
   components: { Mini, Modalimage },
   data() {
-    return { groupedImageIndex: 0, images: [], description: '', failed: false, copyStatus: '', reading: false }
+    return { groupedImageIndex: 0, images: [], description: '', readerPhoto: '', resolvedId: '', failed: false, copyStatus: '', reading: false }
   },
   vuex: {
     getters: {
@@ -54,14 +54,24 @@ export default {
   },
   ready() {
     this.getListOfImages()
-    const text = this.activeCall.properties.abstract.value
-    if (validId(this.articleId) && text.length < 140) {
-      this.reading = true
-      loadArticle(this.articleId).then(article => {
-        this.description = article.properties.abstract.value
-        this.reading = false
-      }, () => { this.reading = false })
-    }
+    const props = this.activeCall.properties
+    const match = props.link.value.match(/\/wiki\/(.+)$/)
+    let title
+    if (!validId(this.articleId)) {
+      if (!match) return
+      try { title = decodeURIComponent(match[1]) } catch (error) { return }
+    } else if (props.abstract.value.length >= 140) return
+
+    this.reading = true
+    loadArticle(this.articleId, title).then(article => {
+      this.description = article.properties.abstract.value
+      this.readerPhoto = article.properties.image.value
+      if (!validId(this.articleId)) {
+        this.resolvedId = article.properties.wikiPageID.value
+        this.getListOfImages()
+      }
+      this.reading = false
+    }, () => { this.reading = false })
   },
   watch: {
     currentImageUrl() { this.failed = false }
@@ -72,7 +82,7 @@ export default {
     },
     articleId() {
       const id = this.activeCall.properties.wikiPageID
-      return id && id.value
+      return this.resolvedId || (id && id.value)
     },
     saved() {
       return this.favoritesList.some(item => samePlace(item, this.activeCall))
@@ -85,7 +95,7 @@ export default {
       return this.groupedImages.length > 1
     },
     currentImageUrl() {
-      const url = this.groupedImages[this.groupedImageIndex] || ''
+      const url = this.groupedImages[this.groupedImageIndex] || this.readerPhoto
       return url.replace(/^http:/, 'https:') + (url.indexOf('Special:FilePath/') !== -1 ? '?width=600' : '')
     },
     getUrlToCopy() {

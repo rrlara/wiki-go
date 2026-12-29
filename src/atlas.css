@@ -531,6 +531,7 @@ input { border: 0; color: var(--ink); min-width: 0; flex: 1; padding: 8px; borde
   .workspace:has(.expanded) :is(.layerToggle, .locateMe, .mapZoom, #findWikis) { visibility: hidden; }
   .expanded .cards { padding: 1px 12px; }
   .expanded .listbar { margin: 0 13px 8px; }
+  .workspace:has(.explorer.compact) { --tray: 119px; }
   .explorer.compact { padding-bottom: 3px; }
   .compact .empty { margin: 0 16px 12px; }
   .placeHint { max-width: calc(100% - 125px); font-size: 12px; }
@@ -573,6 +574,7 @@ input { border: 0; color: var(--ink); min-width: 0; flex: 1; padding: 8px; borde
   .heroPhoto { height: 55vh; }
 }
 @media (max-height: 520px) and (max-width: 799px) {
+  .workspace:has(.explorer.compact) { --tray: 12px; }
   .explorer:not(.expanded) { width: min(350px, calc(100% - 80px)); padding: 7px 0; }
   .explorer:not(.expanded) .card { height: 64px; padding: 5px; }
   .explorer:not(.expanded) .selectCard { height: 52px; }
