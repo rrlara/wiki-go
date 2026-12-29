@@ -150,7 +150,7 @@ async function stress(browser) {
   await p.click('.favoritesButton')
   await p.waitForSelector('.favorites .name')
   assert.equal(await p.locator('.favorites .name').count(), 21)
-  assert.equal(await p.locator('.favorites .name').first().textContent(), 'Seattle 0')
+  assert.equal((await p.locator('.favorites .name').first().innerText()).trim(), 'Seattle 0')
   await p.locator('.favorites .name').first().click()
   await p.waitForSelector('#favMap canvas')
   await p.verify()
@@ -210,6 +210,50 @@ async function race(browser) {
   console.log('PASS MAP-02 MAP-03')
 }
 
+async function explore(browser) {
+  const p = await setup(browser)
+  await p.goto(map)
+  await healthy(p)
+  await p.waitForSelector('.photoPin:visible')
+  assert.equal(await p.locator('.card').count(), 10)
+  await p.waitForFunction(() => [...document.querySelectorAll('.photoPin img')].every(img => img.naturalWidth))
+  const session = await p.context().newCDPSession(p)
+  const swipe = (type, x) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: x ? [{x, y: 768}] : []
+  })
+  await swipe('touchStart', 260)
+  for (let x = 240; x > 25; x -= 20) await swipe('touchMove', x)
+  await swipe('touchEnd')
+  await p.waitForFunction(() => document.querySelector('.cards').scrollLeft > 180)
+  assert.equal(await p.locator('.reader').count(), 0)
+  await p.tap('[aria-label="Select Golden Gate Bridge"]')
+  await p.waitForFunction(() => document.querySelector('.cards').scrollLeft < 5)
+  await p.tap('.activeMobile .quickSave')
+  await p.tap('.mobileExpand')
+  await p.tap('[aria-label="Grid view"]')
+  await p.tap('.grid .activeMobile .desktopViewButton')
+  await p.waitForSelector('.favoriteToggle[aria-pressed=true]')
+  await p.tap('.gallery')
+  await p.waitForSelector('.modal img')
+  await p.keyboard.press('Escape')
+  await p.tap('.modalClose')
+  await p.tap('.mobileExpand')
+  await p.tap('.layerToggle')
+  await p.waitForSelector('.layerToggle[aria-pressed=true]')
+  await p.setViewportSize({width: 844, height: 390})
+  await healthy(p)
+  await p.click('[aria-label="Grid view"]')
+  assert.ok(await p.locator('.card').evaluateAll(cards => cards.every(card =>
+    card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth
+  )))
+  await p.click('.fold')
+  await p.waitForSelector('.explorer', {state: 'detached'})
+  await p.click('.fold')
+  await p.waitForSelector('.quickSave[aria-pressed=true]')
+  await p.verify()
+  console.log('PASS photo pins, swipe, list/grid, saved state, gallery, layer switch, rotation')
+}
+
 async function touch(browser) {
   const p = await setup(browser, 568, 320)
   await p.goto(map)
@@ -233,7 +277,7 @@ async function touch(browser) {
 }
 
 async function startup(browser) {
-  for (const block of ['**/mapbox-gl.js', '**/styles/v1/mapbox/dark-v9*', 'WebGL']) {
+  for (const block of ['**/mapbox-gl.js', '**/styles/v1/mapbox/light-v9*', 'WebGL']) {
     const p = await setup(browser)
     if (block === 'WebGL') {
       await p.addInitScript(() => {
@@ -290,7 +334,7 @@ async function run() {
     map = root + '#!/map'
     article = map + '?article=17187778'
     browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-swiftshader']})
-    for (const check of [sharing, stress, race, touch, startup]) {
+    for (const check of [sharing, stress, race, touch, startup, explore]) {
       await check(browser)
     }
   } finally {

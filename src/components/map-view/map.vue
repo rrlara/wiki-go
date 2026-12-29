@@ -1,19 +1,38 @@
 <template>
-  <div id="map" class="map" :class="{'sideBarActive': showSidebar}">
-    <list></list>
-    <div id="findWikis" class="findWikis" v-show="!publicCalls && !showSidebar && readyForSearch">
-      <button class="ui-button ui-button-normal color-warning ui-button-raised" :disabled="queued || loading" @click="getData">
-        <span class="ui-button-text" aria-live="polite">{{ queued ? 'MOVING TO LOCATION...' : loading ? 'FINDING ARTICLES...' : 'FIND WIKI ARTICLES IN THIS AREA' }}</span>
+  <section class="workspace" aria-label="Map explorer">
+    <button class="locateMe glass tool" aria-label="Use my location" title="Use my location" @click="getMyLocation()" :disabled="locating || !readyForSearch">
+      <glyph :class="{spin: locating}" :name="locating ? 'loader-circle' : 'locate-fixed'"></glyph>
+    </button>
+    <div id="findWikis" v-show="readyForSearch">
+      <button class="primary find" :disabled="queued || loading" @click="getData">
+        <glyph :name="queued || loading ? 'loader-circle' : 'scan-search'" :class="{spin: queued || loading}"></glyph>
+        <span aria-live="polite">{{queued ? 'Moving to place' : loading ? 'Finding articles' : 'Search this area'}}</span>
       </button>
     </div>
-    <button class="searchAgain" aria-label="Clear article results" @click="resetWikiData()" v-show="publicCalls != null">
-      <i class="fa fa-times" aria-hidden="true"></i>
-    </button>
-  </div>
+    <div class="mapZoom glass">
+      <button class="tool" aria-label="Zoom in" title="Zoom in" @click="zoom(1)" :disabled="!readyForSearch"><glyph name="plus"></glyph></button>
+      <button class="tool" aria-label="Zoom out" title="Zoom out" @click="zoom(-1)" :disabled="!readyForSearch"><glyph name="minus"></glyph></button>
+    </div>
+    <button class="layerToggle glass tool" :aria-pressed="dark ? 'true' : 'false'" title="Toggle night map" aria-label="Night map" @click="toggleStyle" :disabled="!readyForSearch"><glyph name="layers"></glyph></button>
+    <div id="map" class="map"></div>
+    <list v-if="publicCalls && !collapsed"></list>
+    <div v-if="!publicCalls && readyForSearch && !loading && !queued" class="placeHint glass">
+      <glyph name="map-pin"></glyph><span>{{areaName || 'Map view'}}</span>
+      <button @click="home" class="icon" aria-label="Explore San Francisco" title="Explore San Francisco"><glyph name="compass"></glyph></button>
+    </div>
+    <div class="photoLayer" v-show="readyForSearch">
+      <button v-for="item in pins" class="photoPin" :class="{chosen: selected(item)}" @click="selectPin(item)"
+        :aria-label="'Select ' + item.properties.idx" :title="item.properties.idx" tabindex="-1">
+        <img :src="photo(item)" alt="" @error="hidePhoto($event)">
+        <span v-if="selected(item)">{{item.properties.idx}}</span>
+      </button>
+    </div>
+  </section>
 </template>
 <script>
-import { getWikiData, cancelAreaRequest, toggleSidebar, updateActiveCall,
-  resetWikiData, mapLoaded, mapError } from '../../vuex/actions'
+
+import { clearAreaName, getWikiData, cancelAreaRequest, toggleSidebar, updateActiveCall,
+  resetWikiData, mapLoaded, mapError, showHighlights, getMyLocation } from '../../vuex/actions'
 import { launchView } from '../../lib/ls'
 import list from './list'
 
@@ -22,11 +41,14 @@ const unavailable = 'The map could not load. Check your connection and try again
 export default {
   name: 'Map',
   components: {list},
+  props: ['collapsed'],
   data() {
-    return {readyForSearch: false, queued: false}
+    return {readyForSearch: false, queued: false, dark: false}
   },
   vuex: {
     getters: {
+      locating: state => state.locating,
+      areaName: state => state.areaName,
       myLocation: state => state.myLocation,
       publicCalls: state => state.publicCalls,
       showSidebar: state => state.sidebarShow,
@@ -35,14 +57,20 @@ export default {
       showModalInfo: state => state.showModal,
       loading: state => state.showLoader
     },
-    actions: {getWikiData, toggleSidebar, updateActiveCall, resetWikiData, mapLoaded, mapError}
+    actions: {clearAreaName, getWikiData, getMyLocation, showHighlights, toggleSidebar, updateActiveCall, resetWikiData, mapLoaded, mapError}
+  },
+  computed: {
+    pins() {
+      if (!this.publicCalls) return []
+      return this.publicCalls.features.filter(item => this.photo(item)).slice(0, 16)
+    }
   },
   watch: {
     showModalInfo(visible) {
       if (!visible) this.$nextTick(this.resizeSoon)
     },
     changeLocation(place) {
-      this.moveTo({center: place.coordinates, zoom: 12})
+      this.moveTo({center: place.coordinates, zoom: 12, duration: 1250})
     },
     myLocation(location) {
       if (!this.readyForSearch) return
@@ -53,16 +81,17 @@ export default {
       const center = [location.longitude, location.latitude]
       this._marker = new mapboxgl.Marker(el).setLngLat(center).addTo(this._map)
       this.resetWikiData()
-      this.moveTo({center, zoom: 12, offset: [0, -100]})
+      this.moveTo({center, zoom: 12, duration: 1250})
     },
     publicCalls() {
       this.renderResults()
     },
     activeCall(item) {
       if (!this.readyForSearch || !item.geometry) return
-      if (document.documentElement.clientWidth < 768 && !this.$route.query.article) {
-        this._map.panTo(item.geometry.coordinates, {offset: [0, -100]})
+      if (!this.$route.query.article && !this._fromPin) {
+        this._map.panTo(item.geometry.coordinates, {offset: this.offset(), duration: 450})
       }
+      this._fromPin = false
       this.highlight(item.properties.idx)
     }
   },
@@ -80,7 +109,7 @@ export default {
       }
       this._map = new mapboxgl.Map({
         container: 'map',
-        style: 'mapbox://styles/mapbox/dark-v9',
+        style: 'mapbox://styles/mapbox/light-v9',
         center: view.center,
         zoom: view.zoom,
         maxBounds: [[-180, -85], [180, 85]]
@@ -119,6 +148,7 @@ export default {
 
     map.on('style.load', () => {
       this._styleReady = true
+      this.paintMap()
       map.addSource('call-points', {
         type: 'geojson', data: {type: 'FeatureCollection', features: []}
       })
@@ -130,8 +160,8 @@ export default {
         if (highlighted) layer.filter = ['==', 'idx', '']
         map.addLayer(layer)
       }
-      circle('wiki-outer', 10, '#ffffff', 0.1)
-      circle('wiki', 5, '#ffffff', 1)
+      circle('wiki-outer', 9, '#ffffff', 0.95)
+      circle('wiki', 6, '#1479f4', 1)
       circle('wiki-outer-hl', 14, '#ffffff', 0.8, true)
       circle('wiki-hl', 10, '#4fc08d', 1, true)
     })
@@ -141,15 +171,17 @@ export default {
       this.mapLoaded()
       this.resizeSoon()
       // A shared article and the map style can finish in either order.
+      if (!this.publicCalls && !this.$route.query.article && (view.featured || this.isHome())) this.showHighlights()
       this.renderResults()
     })
+    map.on('render', this.positionPins)
     this._popup = new mapboxgl.Popup({closeButton: false, closeOnClick: false})
     map.on('mousemove', event => {
       if (!this.publicCalls) return
       const article = this.atPoint(event.point)
       map.getCanvas().style.cursor = article ? 'pointer' : ''
       this._popup.remove()
-      if (!article) return
+      if (!article || this.pins.indexOf(article) !== -1) return
       const label = document.createElement('div')
       label.textContent = article.properties.idx
       label.onclick = () => this.selectPin(article)
@@ -170,6 +202,10 @@ export default {
       if (map.isEasing()) return
       if (this.queued) this.getData()
       const center = map.getCenter()
+      if (this.areaName && this.changeLocation) {
+        const point = map.project(this.changeLocation.coordinates)
+        if (point.x < 0 || point.y < 0 || point.x > innerWidth || point.y > innerHeight) this.clearAreaName()
+      }
       try {
         window.localStorage.setItem('launchLocation',
           [center.lat.toFixed(3), center.lng.toFixed(3), map.getZoom().toFixed(2)].join(','))
@@ -179,6 +215,78 @@ export default {
     })
   },
   methods: {
+    isHome() {
+      const center = this._map.getCenter()
+      return Math.abs(center.lat - 37.796) < 0.075 && Math.abs(center.lng + 122.437) < 0.1 && this._map.getZoom() >= 10
+    },
+    home() {
+      this.clearAreaName()
+      this.showHighlights()
+      const view = launchView(true)
+      this.moveTo({center: view.center, zoom: view.zoom, duration: 1250})
+    },
+    offset() {
+      return window.innerWidth >= 800 ? [185, 0] : [0, -68]
+    },
+    zoom(delta) { this._map.zoomTo(this._map.getZoom() + delta) },
+    photo(item) {
+      const thumb = item.properties.thumbnail
+      return thumb && thumb.value.replace(/^http:/, 'https:')
+    },
+    selected(item) {
+      return item === this.activeCall
+    },
+    hidePhoto(event) {
+      event.target.parentNode.classList.add('unavailable')
+    },
+    positionPins() {
+      if (!this._map || !this.$el) return
+      const nodes = this.$el.querySelectorAll('.photoPin')
+      const spots = []
+      const distance = window.innerWidth < 800 ? 46 : 62
+      const place = (item, i) => {
+        const node = nodes[i]
+        if (!node) return
+        const p = this._map.project(item.geometry.coordinates)
+        const crowded = spots.some(pt => Math.hypot(pt.x - p.x, pt.y - p.y) < distance)
+        node.hidden = crowded || p.x < 0 || p.y < 0 || p.x > innerWidth || p.y > innerHeight
+        if (node.hidden) return
+        spots.push(p)
+        node.style.transform = 'translate3d(' + Math.round(p.x) + 'px,' + Math.round(p.y) + 'px,0)'
+      }
+      const active = this.pins.indexOf(this.activeCall)
+      if (active >= 0) place(this.activeCall, active)
+      this.pins.forEach((item, i) => { if (i !== active) place(item, i) })
+    },
+    paintMap() {
+      const map = this._map
+      const palette = this.dark
+        ? ['#263953', '#143052', '#26524a', '#455a73', '#374d65', '#becfe7', '#253951']
+        : ['#eff3f6', '#98c7f6', '#b6e4cf', '#ffffff', '#d3dee9', '#48617d', '#f8fbff']
+      map.getStyle().layers.forEach(layer => {
+        const id = layer.id
+        if (id === 'background') map.setPaintProperty(id, 'background-color', palette[0])
+        if (id === 'water') map.setPaintProperty(id, 'fill-color', palette[1])
+        if (/^(parks|national_park|landcover_wood|landcover_grass|pitch)$/.test(id)) {
+          map.setPaintProperty(id, 'fill-color', palette[2])
+        }
+        // The light style inherits many street layers from a reference.
+        if ((layer.type === 'line' || layer.ref) && /^(road|bridge|tunnel)/.test(id)) {
+          map.setPaintProperty(id, 'line-color', palette[id.includes('case') ? 4 : 3])
+        }
+        if (layer.type === 'fill' && /^(building|industrial|aeroway-polygon|sand)$/.test(id)) {
+          map.setPaintProperty(id, 'fill-color', palette[4])
+        }
+        if (layer.type === 'symbol' && layer.layout && layer.layout['text-field']) {
+          map.setPaintProperty(id, 'text-color', palette[5])
+          map.setPaintProperty(id, 'text-halo-color', palette[6])
+        }
+      })
+    },
+    toggleStyle() {
+      this.dark = !this.dark
+      this.paintMap()
+    },
     resizeMap() {
       if (this._map) this._map.resize()
     },
@@ -205,12 +313,14 @@ export default {
         return
       }
       this.queued = false
+      if (this.publicCalls) this.resetWikiData()
       this._queryView = this.viewKey()
       this.getWikiData(this._map)
     },
     renderResults() {
       if (!this.readyForSearch) return
       const data = this.publicCalls
+      this.$nextTick(this.positionPins)
       const map = this._map
       map.getSource('call-points').setData(data || {type: 'FeatureCollection', features: []})
       if (data && data.features.length === 1 && data.features[0] === this.activeCall) {
@@ -232,9 +342,14 @@ export default {
       return hit && this.publicCalls.features.find(item => item.properties.idx === hit.properties.idx)
     },
     selectPin(article) {
+      if (this.collapsed) this.$emit('collapse')
+      this._fromPin = this.activeCall !== article
       this.updateActiveCall(article)
-      const card = document.getElementById('mobile-' + article.properties.idx)
-      if (card) card.scrollIntoView({block: 'nearest', inline: 'center', behavior: 'smooth'})
+      this.$nextTick(() => {
+        this.positionPins()
+        const card = document.getElementById('mobile-' + article.properties.idx)
+        if (card) card.scrollIntoView({block: 'nearest', inline: 'center', behavior: 'smooth'})
+      })
     }
   },
   beforeDestroy() {
@@ -252,213 +367,3 @@ export default {
   }
 }
 </script>
-
-<!-- Add "scoped" attribute to limit CSS to this component only -->
-<style lang="css">
-
-.map-view #map {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom:0;
-    right:0;
-    z-index: 0;
-    margin-left: 0px;
-    background-color: gray;
-    -webkit-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      -moz-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      -o-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-    touch-action: none;
-    -ms-touch-action: none;
-    overscroll-behavior: none;
-}
-
-.map-view #map .mapboxgl-canvas {
-    touch-action: none;
-    -ms-touch-action: none;
-}
-
-.map-view .sideBarActive{
-
-      margin-left: 300px !important;
-      -webkit-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      -moz-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      -o-transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-      transition: margin-left .4s cubic-bezier(0.25, .8, .25, 1);
-
-}
-
-.findWikis{
-    position: fixed;
-    z-index: 100;
-    width: 100%;
-    bottom: 0px;
-    left: 0px;
-    -webkit-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -moz-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -o-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-}
-
-.activeFindWikisButton {
-  /*-webkit-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -moz-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -o-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    left: 0px;*/
-    display: none;
-
-}
-
-.findWikis button{
-  margin: auto;
-    width: 100%;
-    position: relative;
-    cursor: pointer;
-    display: inline-block;
-}
-
-@media screen and (min-width: 768px) {
-
-  .findWikis button{
-    /*width: 350px;*/
-    margin: auto 0;
-    /*left: 0px;*/
-  }
-
-  /*.activeFindWikisButton {
-  -webkit-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -moz-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    -o-transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    transition: left .4s cubic-bezier(0.25, .8, .25, 1);
-    left: 260px;
-  }*/
-
-  /*.findWikis{
-    
-    bottom: 100px;
-    
-  }*/
-}
-
-.findWikis .ui-button-text{
-  font-size: 20px;
-  color: #fff;
-}
-.findWikis button{
-  background-color: #4fc08d !important;
-  height: 50px;
-}
-.searchAgain{
-  border: 0;
-  position: absolute;
-    bottom: 170px;
-    left: 20px;
-    z-index: 100;
-    border-radius: 50%;
-    width: 40px;
-    height: 40px;
-    background-color: #4fc08d;
-  
-}
-.searchAgain i {
-    left: 9px;
-    position: absolute;
-    font-size: 28px;
-    top: 6px;
-    color: #fff;
-}
-
-@media screen and (min-width: 568px) {
-
-  .searchAgain{
-      right: 265px;
-    }
-
-}
-
-
-
-
-.searchAgain button{
-  background-color: #4fc08d !important;
-}
-
-.dot {
-  background: #009ACD;
-  box-shadow: #009ACD 0 0 0 2px;
-  border: 2px solid #ffffff;
-  display: block;
-  width: 14px;
-  height: 14px;
-  position: relative;
-  text-align: center;
-  -webkit-border-radius: 50%;
-  border-radius: 50%;
-
-  -webkit-animation:  pulse 1.5s;
-  -moz-animation:     pulse 1.5s;
-  -o-animation:       pulse 1.5s;
-  -ms-animation:      pulse 1.5s;
-  animation:          pulse 1.5s;
-
-  -webkit-animation-iteration-count: infinite;
-  -moz-animation-iteration-count: infinite;
-  -o-animation-iteration-count: infinite;
-  -ms-animation-iteration-count: infinite;
-  animation-iteration-count: infinite;
-}
-
-
-@-webkit-keyframes pulse {
-  0% {
-    -webkit-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0.8);
-  }
-  70% {
-      -webkit-box-shadow: 0 0 0 20px rgba(0, 154, 205, 0);
-  }
-  100% {
-      -webkit-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0);
-  }
-}
-
-@-o-keyframes pulse {
-  0% {
-    -o-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0.8);
-  }
-  70% {
-      -o-box-shadow: 0 0 0 20px rgba(0, 154, 205, 0);
-  }
-  100% {
-      -o-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0);
-  }
-}
-@-ms-keyframes pulse {
-  0% {
-    -ms-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0.8);
-  }
-  70% {
-      -ms-box-shadow: 0 0 0 20px rgba(0, 154, 205, 0);
-  }
-  100% {
-      -ms-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0);
-  }
-}
-@keyframes pulse {
-  0% {
-    -moz-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0.8);
-    box-shadow: 0 0 0 0 rgba(0, 154, 205, 0.4);
-  }
-  70% {
-      -moz-box-shadow: 0 0 0 30px rgba(0, 154, 205, 0);
-      box-shadow: 0 0 0 20px rgba(0, 154, 205, 0);
-  }
-  100% {
-      -moz-box-shadow: 0 0 0 0 rgba(0, 154, 205, 0);
-      box-shadow: 0 0 0 0 rgba(0, 154, 205, 0);
-  }
-}
-#team-map .dot.fill-orange {  background: #f67e64; box-shadow: #f67e64 0 0 0 2px; }
-
-</style>

@@ -3,6 +3,7 @@ import Vuex from 'vuex'
 
 import VueResource from 'vue-resource'
 
+import { samePlace } from '../lib/places'
 import { readList, saveList } from '../lib/ls'
 
 Vue.use(VueResource)
@@ -19,6 +20,8 @@ const state = {
   isSearching: false,
   publicCalls: null,
   satellite: false,
+  areaName: '',
+  featured: false,
   activeCall: {},
   directionsMode: false,
   changeLocation: null,
@@ -77,7 +80,7 @@ const mutations = {
     state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   DELETE_FAVORITE_NAME (state, name) {
-    state.favoritesList = state.favoritesList.filter(item => item.properties.idx !== name)
+    state.favoritesList = state.favoritesList.filter(item => !samePlace(item, name))
     state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   TOGGLE_FAVORITES (state) {
@@ -94,6 +97,7 @@ const mutations = {
       (item.geometry === null || (item.geometry && Array.isArray(item.geometry.coordinates))))
   },
   SAVE_SEARCH_PLACE (state, place) {
+    state.recentSearch = state.recentSearch.filter(item => item.name !== place.name)
     if (state.recentSearch.length >= 5) state.recentSearch.shift()
     state.recentSearch.push(place)
     saveList(SEARCHS_KEY, state.recentSearch)
@@ -144,8 +148,13 @@ const mutations = {
   UPDATE_BASEMAP (state) {
     state.satellite = !state.satellite;
   },
+  CLEAR_AREA_NAME (state) {
+    state.areaName = ''
+  },
   SEARCH_CHANGE_LOCATION (state, loc) {
     state.changeLocation = {coordinates: loc.coordinates.slice()}
+    state.areaName = loc.name || ''
+    state.showError = state.showTooZoomedOut = state.showLocationError = false
 
     state.isSearching = false;
   },
@@ -191,6 +200,7 @@ const mutations = {
 
                     // console.log("log: ", loc);
 
+                    state.areaName = ''
                     state.myLocation = loc;
                     state.foundMe = true;
                     state.showLocationError = false;
@@ -241,7 +251,9 @@ const mutations = {
   // },
   RECEIVED_WIKI_GEOJSON(state, data){
 
-    state.publicCalls = data;
+    state.publicCalls = data
+    if (!data) state.activeCall = {}
+    state.featured = !!(data && data.featured)
 
 
   }

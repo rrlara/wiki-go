@@ -9,6 +9,6 @@
     }],
   "start_url": "/wiki-go/",
   "display": "standalone",
-  "background_color": "#000",
-  "theme_color": "#000"
+  "background_color": "#deedfb",
+  "theme_color": "#deedfb"
 }

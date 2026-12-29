@@ -3,6 +3,8 @@ import VueResource from 'vue-resource'
 
 import Wiki2Geojson from '../lib/wiki2geojson'
 
+import { nearbyArticles } from '../lib/article'
+import { highlights } from '../lib/places'
 import Distance from '../lib/Distance'
 
 import storeState  from './store'
@@ -251,6 +253,8 @@ export const updatedBasemap = ({ dispatch }) => {
 export const filterCalls = ({ dispatch }, list) => {
   dispatch('FILTER_CALLS', list)
 }
+export const clearAreaName = ({ dispatch }) => dispatch('CLEAR_AREA_NAME')
+
 export const searchChangeLocation = (store, loc) => {
   resetWikiData(store)
   store.dispatch('SEARCH_CHANGE_LOCATION', loc)
@@ -265,6 +269,11 @@ export const cancelAreaRequest = () => {
 export const resetWikiData = ({ dispatch }) => {
   cancelAreaRequest()
   dispatch('RECEIVED_WIKI_GEOJSON', null)
+}
+
+export const showHighlights = ({ dispatch }) => {
+  cancelAreaRequest()
+  dispatch('RECEIVED_WIKI_GEOJSON', highlights())
 }
 
 export const gotArticleOnLoad = ({ dispatch }, article) => {
@@ -301,38 +310,45 @@ export const getWikiData = ({ dispatch }, map) => {
     state.showLoader = !state.showTooZoomedOut
     if (state.showTooZoomedOut) return
 
+    function present(features) {
+      if (request !== areaRequest) return
+      if (state.foundMe) {
+        features.forEach(item => {
+          const [longitude, latitude] = item.geometry.coordinates
+          item.properties.distance = Distance.getDistances({latitude, longitude}, state.myLocation)
+        })
+        features.sort((a, b) => a.properties.distance - b.properties.distance)
+      }
+      state.showLoader = false
+      dispatch('RECEIVED_WIKI_GEOJSON', {type: 'FeatureCollection', features})
+    }
+
+    function fallback() {
+      if (request !== areaRequest) return
+      return nearbyArticles(bounds).then(present, () => {
+        if (request !== areaRequest) return
+        state.showLoader = false
+        state.showError = true
+      })
+    }
+
     Vue.http({
       url: wikiAPI,
-      timeout: 45000,
+      timeout: 5500,
       method: 'GET',
       data: {query}
     }).then(response => {
       if (request !== areaRequest) return
-
       const data = Wiki2Geojson.parse(response.data.results.bindings, {
         Point: ['lat', 'lng'], extra: {active: false, visible: true}
       })
+      if (!data.features.length) return fallback()
       data.features.forEach(item => {
         item.properties.idx = item.properties.label.value
         item.properties.link.value = item.properties.link.value.replace(/^http:/, 'https:')
-        if (state.foundMe) {
-          const [longitude, latitude] = item.geometry.coordinates
-          item.properties.distance = Distance.getDistances({latitude, longitude}, state.myLocation)
-        }
       })
-
       return fetchWikipediaExtracts(data.features).then(() => {
-        if (request !== areaRequest) return
-        data.features = groupDuplicateFeatures(data.features)
-        if (state.foundMe) {
-          data.features.sort((a, b) => a.properties.distance - b.properties.distance)
-        }
-        state.showLoader = false
-        dispatch('RECEIVED_WIKI_GEOJSON', data)
+        if (request === areaRequest) present(groupDuplicateFeatures(data.features))
       })
-    }).catch(() => {
-      if (request !== areaRequest) return
-      state.showLoader = false
-      state.showError = true
-    })
+    }).catch(fallback)
 }

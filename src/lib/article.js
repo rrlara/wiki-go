@@ -33,22 +33,61 @@ export function loadArticle(id) {
     const pages = response.data.query && response.data.query.pages
     const page = pages && pages[Object.keys(pages)[0]]
     if (!page || !page.title || !validId(page.pageid)) throw new Error('Article not found')
-
-    const point = page.coordinates && page.coordinates[0]
-    const image = page.thumbnail || page.original
-    return {
-      type: 'Feature',
-      geometry: point && Math.abs(point.lon) <= 180 && Math.abs(point.lat) <= 90
-        ? {type: 'Point', coordinates: [point.lon, point.lat]} : null,
-      properties: {
-        idx: page.title,
-        label: {value: page.title},
-        abstract: {value: page.extract || ''},
-        wikiPageID: {value: String(page.pageid)},
-        link: {value: 'https://en.wikipedia.org/?curid=' + page.pageid},
-        image: {value: image ? image.source : ''},
-        thumbnail: {value: image ? image.source : ''}
-      }
-    }
+    return toFeature(page)
   })
+}
+
+function toFeature(page) {
+  const point = page.coordinates && page.coordinates[0]
+  const image = page.thumbnail || page.original
+  return {
+    type: 'Feature',
+    geometry: point && Math.abs(point.lon) <= 180 && Math.abs(point.lat) <= 90
+      ? {type: 'Point', coordinates: [point.lon, point.lat]} : null,
+    properties: {
+      idx: page.title,
+      label: {value: page.title},
+      abstract: {value: page.extract || ''},
+      kind: page.description || '',
+      wikiPageID: {value: String(page.pageid)},
+      link: {value: 'https://en.wikipedia.org/?curid=' + page.pageid},
+      image: {value: image ? image.source : ''},
+      thumbnail: {value: image ? image.source : ''}
+    }
+  }
+}
+
+// The geographic Wikipedia endpoint accepts a smaller bounding box than DBpedia.
+export function nearbyArticles(bounds) {
+  const center = bounds.getCenter()
+  const lat = Math.min(0.06, (bounds.getNorth() - bounds.getSouth()) / 2)
+  const lng = Math.min(0.06, (bounds.getEast() - bounds.getWest()) / 2)
+  return Vue.http({
+    url: 'https://en.wikipedia.org/w/api.php',
+    method: 'GET',
+    timeout: 10000,
+    data: {
+      action: 'query', generator: 'geosearch', ggslimit: 50,
+      ggsbbox: [center.lat + lat, center.lng - lng, center.lat - lat, center.lng + lng].join('|'),
+      // Extracts limit the number of places returned. Fetch those when the reader opens.
+      prop: 'coordinates|pageimages|description', piprop: 'thumbnail', pithumbsize: 640,
+      format: 'json', origin: '*'
+    }
+  }).then(response => {
+    if (response.data.error) throw new Error('Area lookup failed')
+    const pages = (response.data.query || {}).pages || {}
+    return Object.keys(pages).map(key => toFeature(pages[key]))
+      .filter(item => item.geometry)
+      .sort((a, b) => Number(!!b.properties.image.value) - Number(!!a.properties.image.value))
+  })
+}
+
+export function copyLink(field) {
+  function fallback() {
+    field.focus()
+    field.select()
+    try { return document.execCommand('copy') } catch (error) { return false }
+  }
+  if (!navigator.clipboard) return Promise.resolve(fallback())
+  return navigator.clipboard.writeText(field.value).then(() => true, fallback)
 }
