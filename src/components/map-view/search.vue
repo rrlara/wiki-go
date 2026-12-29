@@ -2,12 +2,30 @@
     
     <div class="typeahead">
 
-    <i class="fa fa-spinner fa-spin" v-if="loading"></i>
-    
-    <template v-else>
-        <i class="fa fa-search" v-show="isEmpty"></i>
-        <i class="fa fa-times" v-show="isDirty" @click="reset"></i>
-    </template>
+    <input type="text" aria-label="Search location" placeholder="Search location..."
+           v-model="query"
+           @keydown.down.prevent="down"
+           @keydown.up.prevent="up"
+           @keydown.enter.prevent="hit()"
+           @input="update | debounce 500"/>
+    <i class="fa fa-spinner fa-spin" aria-label="Searching" v-if="loading"></i>
+    <button class="clearQuery" aria-label="Clear search" v-if="query && !loading" @click="reset">
+      <i class="fa fa-times" aria-hidden="true"></i>
+    </button>
+    <span class="previousPlaceText" v-if="!query && previousSearch.length">Previous locations</span>
+    <p role="status" v-if="message">{{message}}</p>
+    <ul v-if="query && items.length">
+      <li v-for="item in items" :class="activeClass($index)">
+        <button class="name" @click="selectItem(item)">{{item.place_name}}</button>
+      </li>
+    </ul>
+    <ul v-if="!query && previousSearch.length">
+      <li v-for="item in previousSearch">
+        <button class="name" @click="hitPrevious(item)">{{item.name}}</button>
+      </li>
+    </ul>
+  </div>
+</template>
 
     <input type="text"
            placeholder="Search location..."
@@ -39,161 +57,64 @@
 </template>
 <script>
 
-import { searchChangeLocation, 
-        isSearching, 
-        resetWikiData, 
-        saveSearchPlace, 
-        fecthRecentSearch } from '../../vuex/actions'
-
+import { searchChangeLocation, saveSearchPlace } from '../../vuex/actions'
 
 export default {
-  name: "Search",
-  // mixins: [VueTypeaheadMixin],
+  name: 'Search',
   vuex: {
-    getters: {
-      publicCalls: state => state.publicCalls,
-      previousSearch: state => state.recentSearch
-    },
-    actions:{
-      searchChangeLocation,
-      isSearching,
-      resetWikiData,
-      saveSearchPlace,
-      fecthRecentSearch
-    }
+    getters: { previousSearch: state => state.recentSearch },
+    actions: {searchChangeLocation, saveSearchPlace}
   },
-  created(){
-    var self = this;
-    self.fecthRecentSearch();
+  data() {
+    return {items: [], query: '', current: -1, loading: false, message: ''}
   },
-  data () {
-    return {
-      limit: 5,
-      src: 'https://api.mapbox.com/geocoding/v5/mapbox.places/',
-      onHit (item) {
-        window.location.href = 'http://twitter.com/' + item.screen_name
-      },
-      items: [],
-      query: '',
-      current: -1,
-      loading: false
-    }
-  },
-  computed: {
-    geoURL(){
-      return this.src + this.query + ".json?types=place&autocomplete=true&access_token=pk.eyJ1IjoicnJsYXJhIiwiYSI6IjNjSlJmUkkifQ.PlJc5PGK-7-EDMmsfqYKfg"
-    },
-    hasItems () {
-      return this.items.length > 0
-    },
-
-    isEmpty () {
-      return !this.query
-    },
-
-    isDirty () {
-      return !!this.query
+  watch: {
+    query() {
+      this.items = []
+      this.current = -1
+      this.message = ''
+      this.loading = false
     }
   },
   methods: {
-    warn (msg) {
-      Vue.util.warn('Typeahead requires the ' + msg)
-    },
-
-    update () {
-      if (! this.query) {
-        this.reset()
-        return
-      }
-
+    update() {
+      const query = this.query
+      if (!query.trim()) return
       this.loading = true
-
-      this.$http.get(this.geoURL)
-        .then(function (response) {
-          // console.log("response: ", response);
-          if (this.query) {
-            var data = response.data.features
-            data = this.prepareResponseData ? this.prepareResponseData(data) : data
-            this.items = !!this.limit ? data.slice(0, this.limit) : data
-            this.current = -1
-            this.loading = false
-          }
-        }.bind(this))
+      const src = 'https://api.mapbox.com/geocoding/v5/mapbox.places/'
+      const url = src + encodeURIComponent(query) + '.json?types=place&autocomplete=true&access_token=pk.eyJ1IjoicnJsYXJhIiwiYSI6IjNjSlJmUkkifQ.PlJc5PGK-7-EDMmsfqYKfg'
+      this.$http.get(url).then(response => {
+        if (this.query !== query) return
+        this.items = response.data.features.slice(0, 5)
+        this.message = this.items.length ? '' : 'No matching places.'
+        this.loading = false
+      }, () => {
+        if (this.query !== query) return
+        this.loading = false
+        this.message = 'Place search failed. Try again.'
+      })
     },
-
-    reset () {
-      this.items = []
+    reset() {
       this.query = ''
-      this.loading = false
+      this.$el.querySelector('input').focus()
     },
-
-    resetLater () {
-      var self = this;
-
-      setTimeout(function () {
-        self.reset();
-      }, 200)
-    },
-
-    setActive (index) {
-      this.current = index
-    },
-
     activeClass (index) {
       return {
         active: this.current == index
       }
     },
 
-    selectPlace (name, geometry, shouldSave) {
-      var self = this;
-
-      this.reset();
-      this.isSearching();
-      this.resetWikiData();
-
-      if (shouldSave) {
-        var saveLocation = {}
-
-        saveLocation.name = name;
-        saveLocation.geometry = geometry;
-
-        self.saveSearchPlace(saveLocation);
-      }
-
-      setTimeout(function () {
-        self.searchChangeLocation(geometry);
-      }, 450)
+    selectItem(item) {
+      this.saveSearchPlace({name: item.place_name, geometry: item.geometry})
+      this.searchChangeLocation(item.geometry)
     },
-
-    selectItem (item) {
-      this.selectPlace(item.place_name, item.geometry, true);
+    hit() {
+      const item = this.items[Math.max(0, this.current)]
+      if (item) this.selectItem(item)
     },
-
-    hit (index) {
-      if (typeof index === 'number') {
-        this.current = index
-      }
-
-      if (this.current === -1) return
-
-        var self = this;
-
-      // this.onHit(this.items[this.current])
-
-      this.selectItem(this.items[this.current]);
-      
-    },
-
     hitPrevious(item) {
-
-      this.selectPlace(item.name, item.geometry, false);
-
-      
-
-
+      this.searchChangeLocation(item.geometry)
     },
-
     up () {
       if (this.current > 0)
         this.current--
@@ -217,6 +138,11 @@ export default {
 <style lang="css">
 .typeahead {
   position: relative;
+  height: calc(100% - 35px);
+  padding-top: 15px;
+  display: flex;
+  flex-direction: column;
+  color: white;
 }
 
 .typeahead input {
@@ -253,31 +179,40 @@ export default {
 
 
 
-.typeahead i {
-  float: right;
-  position: relative;
-  padding: 4px;
-  top: 34px;
-  right: 25px;
-  opacity: 0.4;
+.typeahead > i, .typeahead .clearQuery {
+  position: absolute;
+  top: 27px;
+  right: 18px;
+  background: transparent;
+  color: #384647;
+  border: none;
 }
 
 .typeahead ul {
-  position: absolute;
   padding: 0;
-  margin-top: 30px;
-  min-width: 100%;
-  background-color: #fff;
-  list-style: none;
+  margin-top: 8px;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: white;
   border-radius: 4px;
-  box-shadow: 0 0 10px rgba(0,0,0, 0.25);
-  z-index: 1000;
+  box-shadow: 0 0 10px rgba(0,0,0,0.25);
 }
 
 .typeahead li {
-  padding: 10px 16px;
   border-bottom: 1px solid #ccc;
-  cursor: pointer;
+}
+
+.typeahead li button {
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: #2c3e50;
 }
 
 .typeahead li:first-child {
@@ -298,7 +233,7 @@ export default {
   background-color: #3aa373;
 }
 
-.typeahead .active span {
+.typeahead .active button {
   color: white;
 }
 

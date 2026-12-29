@@ -3,42 +3,31 @@
 <div>
     
 
-    <div class="locateMe" @click="getMyLocation(), showSpinner = true">
-      <i class="fa fa-location-arrow" :class="{'activeLocation': foundMe }" v-if="!showSpinner"></i>
+    <button class="locateMe" aria-label="Use my location" @click="getMyLocation()" :disabled="locating">
+      <i class="fa fa-location-arrow" :class="{'activeLocation': foundMe }" v-if="!locating"></i>
       <i class="fa fa-spinner fa-spin" v-else></i>
-    </div>
+    </button>
 
     <div v-if="publicCalls != null" id="mobile-list-view" class="mobile-list-view" :class="{ active: publicCalls != null}"
     v-show="hideStuff"
     >
 
 
-    <!-- <div class="card" v-for="item in publicCalls.features"
-    id="mobile-{{item.properties.label.value}}"
-    v-touch:tap="updateActiveCall(item)"
-      v-touch:swipe="updateActiveCall(item), showModal()"
-      v-touch-options:swipe="{ direction: 'vertical' }"
-      :class="{activeMobile: activeCall.properties.idx === item.properties.idx}"
-    > -->
     <div class="card" v-for="item in publicCalls.features"
-    id="mobile-{{item.properties.label.value}}"
-    @click="updateActiveCall(item)"
-      :class="{activeMobile: activeCall.properties.idx === item.properties.idx}"
-    >
-
-    <div class="desktopViewButton" @click="updateActiveCall(item), showModal()">
-      view
-    </div>
+      id="mobile-{{item.properties.label.value}}"
+      :class="{activeMobile: activeCall.properties && activeCall.properties.idx === item.properties.idx}">
+      <button class="selectCard" :aria-label="'Show on map: ' + item.properties.idx" @click="updateActiveCall(item)"></button>
+      <button class="desktopViewButton" :aria-label="'View article: ' + item.properties.idx" @click="openArticle(item)">
+        view
+      </button>
 
     <div class="groupBadge" v-if="item.properties.groupCount > 1">
       <i class="fa fa-clone" aria-hidden="true"></i>
       <span>{{item.properties.groupCount}}</span>
     </div>
 
-      <!-- <div class="card-image" style="background: url({{item.properties.thumbnail.value | replaceHttp}});"
-      v-touch:press.prevent="updateActiveCall(item), onSwipeUp()"
-      > -->
-      <div class="card-image" style="background: url({{item.properties.thumbnail.value | replaceHttp}});">
+      <div class="card-image">
+        <div class="card-photo" v-if="item.properties.thumbnail.value" style="background: url({{item.properties.thumbnail.value | replaceHttp}});"></div>
       </div>
       <div class="card-content">
         <div class="media">
@@ -61,119 +50,45 @@
     </div>
         
     </div>
-
-    </div>
-
 </div>
 
 </template>
 <script>
 
 import Distance from '../../lib/Distance'
-import { updateActiveCall, inDirectionMode, showModal, showModalImage, getMyLocation } from '../../vuex/actions'
-
+import {validId} from '../../lib/article'
+import { updateActiveCall, showModal, getMyLocation } from '../../vuex/actions'
 
 export default {
-  name: "List",
-  props:{
-    showSpinner: false,
-    details: null
-  },
-  components:{
-  },
+  name: 'List',
   vuex: {
     getters: {
       myLocation: state => state.myLocation,
       publicCalls: state => state.publicCalls,
       foundMe: state => state.foundMe,
-      showLocationError: state => state.showLocationError,
+      locating: state => state.locating,
       showSidebar: state => state.sidebarShow,
       activeCall: state => state.activeCall,
-      showModalInfo: state => state.showModal,
       showFavorites: state => state.showFavorites,
       showShare: state => state.showShare,
-      isSearching: state => state.isSearching,
+      isSearching: state => state.isSearching
     },
-    actions: {
-      updateActiveCall,
-      inDirectionMode,
-      showModal,
-      showModalImage,
-      getMyLocation
-    }
-  },
-  data () {
-    return {
-      resetSpinner: false,
-      showList: false,
-      desktopClick: false
-    }
+    actions: {updateActiveCall, showModal, getMyLocation}
   },
   computed: {
-    hideStuff: function() {
-      if (this.showSidebar || this.showFavorites || this.isSearching || this.showShare){
-        return false
-      }else{
-        return true
-      }
+    hideStuff() {
+      return !this.showSidebar && !this.showFavorites && !this.isSearching && !this.showShare
     }
   },
-  watch:{
-    
-    'publicCalls': function(){
-      var self = this;
-
-      if (self.publicCalls != null){
-        self.showList = true;
-      }else{
-        self.showList = false;
+  methods: {
+    openArticle(item) {
+      this.updateActiveCall(item)
+      const id = item.properties.wikiPageID
+      if (id && validId(id.value)) {
+        this.$route.router.go({path: '/map', query: {article: id.value}})
+      } else {
+        this.showModal(true)
       }
-    },
-    'myLocation': function(){
-      var self = this;
-      if(self.myLocation != null){
-        self.showSpinner = false;
-      }
-      
-    },
-    'showLocationError': function(){
-      if (this.showLocationError) {
-        this.showSpinner = false;
-      }
-    }
-  },
-  data () {
-    return {
-       currentID: null
-    }
-  },
-  methods:{
-
-    onSwipeUp: function(){
-      // console.log("swipped UP");
-      this.showModalImage();
-    },
-
-    enCodeURL: function (url){
-
-      var encodedURL = url;
-
-      return encodeURI(encodedURL);
-
-    },
-
-    imageError: function (el){
-        el.onerror='';
-        el.src='/static/loading-spin.svg';
-    },
-    press: function(){
-      var self = this;
-      // self.showModalImage();
-    },
-    scrollTop_Left: function(item){
-
-      
-
     },
     updateDistances: function(call){
           var self = this;
@@ -241,98 +156,6 @@ export default {
 
         
       },
-  },
-  ready(){
-
-    var initialWidth= document.documentElement.clientWidth
-    var listView = document.getElementById('mobile-list-view')
-    var startX = 0
-    var startY = 0
-    var startScrollLeft = 0
-    var mouseDragging = false
-    var pointerDragging = false
-
-    // var self = this;
-
-    if (initialWidth > 960){
-
-        this.desktopClick = true;
-    }
-
-    if (listView) {
-      listView.addEventListener('touchstart', function(e) {
-        if (!e.touches || !e.touches.length) {
-          return
-        }
-
-        startX = e.touches[0].clientX
-        startY = e.touches[0].clientY
-        startScrollLeft = listView.scrollLeft
-        e.stopPropagation()
-      }, false)
-
-      listView.addEventListener('touchmove', function(e) {
-        if (!e.touches || !e.touches.length) {
-          return
-        }
-
-        var diffX = e.touches[0].clientX - startX
-        var diffY = e.touches[0].clientY - startY
-
-        if (Math.abs(diffX) > Math.abs(diffY)) {
-          listView.scrollLeft = startScrollLeft - diffX
-          e.preventDefault()
-          e.stopPropagation()
-        }
-      }, false)
-
-      listView.addEventListener('mousedown', function(e) {
-        mouseDragging = true
-        startX = e.clientX
-        startScrollLeft = listView.scrollLeft
-      }, false)
-
-      listView.addEventListener('mousemove', function(e) {
-        if (!mouseDragging) {
-          return
-        }
-
-        listView.scrollLeft = startScrollLeft - (e.clientX - startX)
-        e.preventDefault()
-      }, false)
-
-      listView.addEventListener('mouseup', function() {
-        mouseDragging = false
-      }, false)
-
-      listView.addEventListener('mouseleave', function() {
-        mouseDragging = false
-      }, false)
-
-      listView.addEventListener('pointerdown', function(e) {
-        pointerDragging = true
-        startX = e.clientX
-        startScrollLeft = listView.scrollLeft
-      }, false)
-
-      listView.addEventListener('pointermove', function(e) {
-        if (!pointerDragging) {
-          return
-        }
-
-        listView.scrollLeft = startScrollLeft - (e.clientX - startX)
-        e.preventDefault()
-      }, false)
-
-      listView.addEventListener('pointerup', function() {
-        pointerDragging = false
-      }, false)
-
-      listView.addEventListener('pointercancel', function() {
-        pointerDragging = false
-      }, false)
-    }
-
   }
 }
 </script>
@@ -432,6 +255,11 @@ export default {
 }
 .card-image{
   height: 70px;
+  background: #45565a;
+  border-radius: 8px 8px 0 0;
+}
+.card-photo {
+  height: 100%;
   border-top-right-radius: 10px;
   border-top-left-radius: 10px;
   background-position: 50% 50% !important;
@@ -458,6 +286,7 @@ export default {
 }
 
 .locateMe{
+  border: none;
   position: absolute;
   bottom: 170px;
   right: 19px;
@@ -484,8 +313,25 @@ export default {
   color: #009ACD !important;
 }
 
-.desktopViewButton{
+.selectCard {
   position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  z-index: 1;
+}
+
+#app .selectCard:focus-visible {
+  outline-offset: -4px;
+}
+
+.desktopViewButton{
+    background: transparent;
+    padding: 0;
+    border: 0;
+    position: absolute;
     right: 10px;
     top: 10px;
     color: #fff;
@@ -496,6 +342,7 @@ export default {
 }
 
 .groupBadge{
+  pointer-events: none;
   position: absolute;
   left: 10px;
   top: 10px;

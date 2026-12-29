@@ -13,10 +13,6 @@
 </template>
 
 <script type="text/javascript">
-  // import MapboxClient from 'mapbox'
-
-  var minMap;
-
   export default {
   name: "Mini",
 
@@ -39,20 +35,21 @@
     var self = this;
 
 
-    console.log("location", this.location);
-
-    var currLocation = this.location;
-
-    // mapboxgl.accessToken = 'pk.eyJ1IjoicnJsYXJhIiwiYSI6IjNjSlJmUkkifQ.PlJc5PGK-7-EDMmsfqYKfg';
-
-    minMap = new mapboxgl.Map({
-        container: 'miniMap',
+    if (!window.mapboxgl) return
+    const currLocation = this.location
+    let minMap
+    try {
+      minMap = new mapboxgl.Map({
+        container: this.$el.querySelector('#miniMap'),
         style: 'mapbox://styles/mapbox/light-v9',
-        center: [this.location[0],this.location[1]],
+        center: currLocation,
         zoom: 11,
         interactive: false
-
-    });
+      })
+    } catch (error) {
+      return
+    }
+    this._previewMap = minMap
 
     minMap.on('style.load', function () {
 
@@ -114,16 +111,14 @@
 
       }); 
 
-      minMap.on('render', function () {
-        // self.showPointer = true;
-      });
+  },
 
-    
-
+  beforeDestroy() {
+    if (this._previewMap) {
+      this._previewMap.remove()
+      this._previewMap = null
+    }
   }
-
-  
-
   }
 </script>
 

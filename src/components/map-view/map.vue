@@ -1,85 +1,29 @@
 <template>
-
-    <div class="search"></div>
-
-
-    
-    <div id="map"  class="map" :class="{'sideBarActive': showSidebar }">
-
-        
-    
+  <div id="map" class="map" :class="{'sideBarActive': showSidebar}">
     <list></list>
-
-    <div id="findWikis" class="findWikis" v-show="publicCalls == null" @click="getData()" :class="{'activeFindWikisButton': showSidebar }">
-    <button class="ui-button ui-button-normal color-warning ui-button-raised"> <div class="ui-button-content">  <div class="ui-button-text"> FIND WIKI ARTICLES IN THIS AREA</div>  </div> <div class="ui-progress-circular ui-button-spinner v-transition" style="display: none; width: 18px; height: 18px;"> <svg class="ui-progress-circular-indeterminate" viewBox="25 25 50 50" role="progressbar" aria-valuemin="0" aria-valuemax="100"> <circle class="ui-progress-circular-indeterminate-path white" cx="50" cy="50" r="20" fill="none" stroke-miterlimit="10" stroke-width="4.5"> </circle></svg>  </div>
-    </button>
-
+    <div id="findWikis" class="findWikis" v-show="!publicCalls && !showSidebar && readyForSearch">
+      <button class="ui-button ui-button-normal color-warning ui-button-raised" :disabled="queued || loading" @click="getData">
+        <span class="ui-button-text" aria-live="polite">{{ queued ? 'MOVING TO LOCATION...' : loading ? 'FINDING ARTICLES...' : 'FIND WIKI ARTICLES IN THIS AREA' }}</span>
+      </button>
     </div>
-
-    <div class="searchAgain" @click="resetData()" v-show="publicCalls != null">
+    <button class="searchAgain" aria-label="Clear article results" @click="resetWikiData()" v-show="publicCalls != null">
       <i class="fa fa-times" aria-hidden="true"></i>
-    </div>
-
-    </div>
-
-
+    </button>
+  </div>
 </template>
 <script>
+import { getWikiData, cancelAreaRequest, toggleSidebar, updateActiveCall,
+  resetWikiData, mapLoaded, mapError } from '../../vuex/actions'
+import { launchView } from '../../lib/ls'
+import list from './list'
 
-
-import { getWikiData, toggleSidebar, updateActiveCall, getMyLocation, resetWikiData, mapLoaded } from '../../vuex/actions'
-
-import list from "./list"
-
-import Wiki from "../../lib/wiki"
-
-var map;
-
-var myMarkerLocation;
-
-var popup;
-
-var resizeTimeouts = [];
-
-function resizeMap() {
-  if (map) {
-    map.resize();
-  }
-}
-
-function resizeMapSoon() {
-  resizeMap();
-
-  resizeTimeouts.forEach(function(timeout) {
-    clearTimeout(timeout);
-  });
-
-  resizeTimeouts = [
-    setTimeout(resizeMap, 100),
-    setTimeout(resizeMap, 350),
-    setTimeout(resizeMap, 1000)
-  ];
-}
-
-var activeCalls = {
-
-  'active': '#cc0000',
-  'closed': '#575757'
-
-}
+const unavailable = 'The map could not load. Check your connection and try again.'
 
 export default {
-  name: "Map",
-  components:{
-            list
-  },
-  data () {
-    return {
-
-      callDetails: null,
-      showDetails: false
-      
-    }
+  name: 'Map',
+  components: {list},
+  data() {
+    return {readyForSearch: false, queued: false}
   },
   vuex: {
     getters: {
@@ -87,487 +31,224 @@ export default {
       publicCalls: state => state.publicCalls,
       showSidebar: state => state.sidebarShow,
       activeCall: state => state.activeCall,
-      satellite: state => state.satellite,
       changeLocation: state => state.changeLocation,
       showModalInfo: state => state.showModal,
-      showFavorites: state => state.showFavorites,
-      showShare: state => state.showShare,
-      isSearching: state => state.isSearching
+      loading: state => state.showLoader
     },
-    actions: {
-      getWikiData,
-      toggleSidebar,
-      updateActiveCall,
-      getMyLocation,
-      resetWikiData,
-      mapLoaded,
-    }
-  },
-  computed: {
-    hideStuff: function() {
-      if (this.showSidebar || this.isSearching || this.showFavorites || this.isSearching){
-        return false
-      }else{
-        return true
-      }
-    }
+    actions: {getWikiData, toggleSidebar, updateActiveCall, resetWikiData, mapLoaded, mapError}
   },
   watch: {
-    'showModalInfo': function(){
-            var self = this;
-            if (self.showModalInfo == false){
-              this.$route.router.go("map")
-            }  
+    showModalInfo(visible) {
+      if (!visible) this.$nextTick(this.resizeSoon)
     },
-    'changeLocation': function(){
-      var self = this;
-              resizeMapSoon();
-              map.flyTo({
-                center: [self.changeLocation.coordinates[0], self.changeLocation.coordinates[1]],
-                zoom: 12
-              });
-              setTimeout(resizeMapSoon, 500);
-              setTimeout(resizeMapSoon, 1200);
+    changeLocation(place) {
+      this.moveTo({center: place.coordinates, zoom: 12})
     },
-        'satellite': function(){
-          var self = this;
-          if(self.satellite){
-            map.setStyle('mapbox://styles/mapbox/dark-v8');
-          }else{
-            map.setStyle('mapbox://styles/mapbox/basic-v8');
-          }
-
-        },
-        'myLocation': function(){
-            var self = this;
-            var point = {
-                  "type": "Point",
-                  "coordinates": [self.myLocation.longitude, self.myLocation.latitude]
-                };
-
-                    
-                    if (myMarkerLocation){
-                      myMarkerLocation.remove();
-                    }
-
-
-                    var el = document.createElement('div');
-                    el.className = 'dot fill-orange';
-                    el.setAttribute("id", "Dot");
-
-                    myMarkerLocation = new mapboxgl.Marker(el)
-                    .setLngLat([self.myLocation.longitude, self.myLocation.latitude])
-                    .addTo(map);
-
-                  
-
-                // map.getSource('point-pulse').setData(point);
-                // map.getSource('point-outer').setData(point);
-                // map.getSource('point').setData(point);
-
-                
-
-              
-                  map.flyTo({
-                    center: [self.myLocation.longitude,self.myLocation.latitude],
-                    zoom: 12,
-                    offset: [0, -100]
-                    });
-
-        },
-        'publicCalls': function(){
-          var self = this;
-
-          
-
-            if(this.publicCalls == null){
-              self.showDetails = false;
-
-              map.getSource('call-points').setData({
-                          "type": "FeatureCollection",
-                          "features": []
-                        });
-
-              if(popup){
-                popup.remove();
-              }
-              
-
-            }else{
-
-              var currentZoom = map.getZoom();
-
-              map.setZoom(currentZoom - .5);
-
-              self.showDetails = true;
-
-              map.addLayer({
-                  "id": 'wiki-outer',
-                  "source": "call-points",
-                  "type": "circle",
-                  "paint": {
-                    "circle-radius": 10,
-                    "circle-color": '#ffffff',
-                    "circle-opacity": 0.1
-                  }
-                });
-
-              map.addLayer({
-                    "id": 'wiki',
-                    "source": "call-points",
-                    "type": "circle",
-                    "paint": {
-                      "circle-radius": 5,
-                      "circle-color": '#ffffff'
-                    }
-                  });
-
-
-              // 
-              // Hightlights
-              map.addLayer({
-                  "id": 'wiki-outer-hl',
-                  "source": "call-points",
-                  "type": "circle",
-                  "paint": {
-                    "circle-radius": 14,
-                    "circle-color": '#ffffff',
-                    "circle-opacity": 0.8
-                  },
-                    "filter": ["==", "idx", ""]
-                });
-
-              map.addLayer({
-                  "id": 'wiki-hl',
-                  "source": "call-points",
-                  "type": "circle",
-                  "paint": {
-                    "circle-radius": 10,
-                    "circle-color": '#4fc08d'
-                  },
-                    "filter": ["==", "idx", ""]
-                });
-
-            // map.getSource('call-points-outer').setData(self.publicCalls);
-            map.getSource('call-points').setData(self.publicCalls);
-
-
-            }
-
-
-            
-
-
-        },
-        'activeCall': function() {
-
-          var initialWidth= document.documentElement.clientWidth
-
-          var self = this;
-
-          if (initialWidth < 768){
-
-            map.panTo([this.activeCall.geometry.coordinates[0],this.activeCall.geometry.coordinates[1]], {
-                // zoom: 14,
-                offset: [0, -100]
-                });
-              
-          }
-
-          map.setFilter("wiki-outer-hl", ["==", "idx", this.activeCall.properties.idx]);
-          map.setFilter("wiki-hl", ["==", "idx", this.activeCall.properties.idx]);
-
-
-          if(popup){
-            popup.remove();
-          }
-
-        }
-  },
-  ready(){
-    var self = this; 
-
-    var fixed = document.getElementById('findWikis');
-
-    fixed.addEventListener('touchmove', function(e) {
-
-            e.preventDefault();
-
-    }, false);
-
-    window.addEventListener('resize', resizeMapSoon);
-    window.addEventListener('orientationchange', resizeMapSoon);
-    document.addEventListener('visibilitychange', resizeMapSoon);
-
-
-    
-
-    setTimeout(function () {
-        // self.getWikiData(map);
-      }, 1000)
-
-    mapboxgl.accessToken = 'pk.eyJ1IjoicnJsYXJhIiwiYSI6IkplNEFnUVUifQ.e5zd5QyoERZ2IHX0EU5pwg';
-
-    var initalLocation = localStorage.getItem("launchLocation") || [];
-
-
-
-    if(initalLocation.length > 0){
-      var initalLocArray = initalLocation.split(",");
-      map = new mapboxgl.Map({
-        container: 'map',
-        style: 'mapbox://styles/mapbox/dark-v9',
-        center: [initalLocArray[1],initalLocArray[0]],
-        zoom: initalLocArray[2],
-        maxBounds: [ [-180, -85], [180, 85] ]
-      });
-
-    }else{
-
-      map = new mapboxgl.Map({
-        container: 'map',
-        style: 'mapbox://styles/mapbox/dark-v9',
-        center: [-101.8,19.6],
-        zoom: 1.36,
-        maxBounds: [ [-180, -85], [180, 85] ]
-      });
-
-    }
-
-
-    // disable map rotation using right click + drag
-    map.dragRotate.disable();
-
-    // disable map rotation using touch rotation gesture
-    map.touchZoomRotate.disableRotation();
-
-    map.getCanvas().addEventListener('touchmove', function(e) {
-            e.preventDefault();
-    }, false);
-
-    resizeMapSoon();
-
-    map.on('load', function () {
-        // console.log("map has been loaded:");
-        var selfself = self;
-
-        resizeMapSoon();
-        
-        selfself.mapLoaded();
-
-
-
-          if (selfself.$route.query.article){
-
-            map.panTo([selfself.activeCall.geometry.coordinates[0],selfself.activeCall.geometry.coordinates[1]], {
-                zoom: 14,
-                });
-
-            
-
-            selfself.getData();
-            setTimeout(function () {
-              map.setFilter("wiki-outer-hl", ["==", "idx", selfself.activeCall.properties.idx]);
-              map.setFilter("wiki-hl", ["==", "idx", selfself.activeCall.properties.idx]);
-              
-              var mobileElmnt = document.getElementById("mobile-" + selfself.activeCall.properties.idx);
-              mobileElmnt.scrollIntoView({block: "start", behavior: "smooth"});
-
-            }, 2000);
-            
-
-          }
-
-    });
-
-    map.dragRotate.disable();
-
-    // var mapboxClient = new MapboxClient('pk.eyJ1IjoicnJsYXJhIiwiYSI6IkplNEFnUVUifQ.e5zd5QyoERZ2IHX0EU5pwg');
-
-
-    map.on('style.load', function () {
-
-                    resizeMapSoon();
-
-                    var self = this;
-
-                    //MyLocation data
-                    map.addSource('point-pulse', {
-                        "type": "geojson",
-                        "data": {
-                          "type": "FeatureCollection",
-                          "features": []
-                        }
-                      });
-                    map.addSource('point', {
-                        "type": "geojson",
-                        "data": {
-                          "type": "FeatureCollection",
-                          "features": []
-                        }
-                      });
-                    map.addSource('point-outer', {
-                        "type": "geojson",
-                        "data": {
-                          "type": "FeatureCollection",
-                          "features": []
-                        }
-                      });
-                    
-                    //PUBLIC CALL DATA
-                    map.addSource('call-points', {
-                      "type": "geojson",
-                      "data": {
-                        "type": "FeatureCollection",
-                        "features": []
-                      }
-                    });
-
-                }); 
-
-                // Create a popup, but don't add it to the map yet.
-                popup = new mapboxgl.Popup({
-                    closeButton: false,
-                    closeOnClick: false
-                });
-
-                // Use the same approach as above to indicate that the symbols are clickable
-                // by changing the cursor style to 'pointer'.
-                map.on('mousemove', function (e) {
-                  var selfself = self;
-
-                  if(selfself.publicCalls){
-                    var features = map.queryRenderedFeatures(e.point, { layers: ['wiki-outer'] });
-                    map.getCanvas().style.cursor = features.length ? 'pointer' : '';
-
-                    if (features.length) {
-                        popup.remove();
-                        // return;
-
-                        var newDiv = document.createElement('div');
-                          newDiv.innerHTML = features[0].properties.idx;
-                          newDiv.onclick = function () {
-                              selfself.updateActiveCall(features[0]);
-                              var mobileElmnt = document.getElementById("mobile-" + features[0].properties.idx);
-                              mobileElmnt.scrollIntoView({block: "start", behavior: "smooth"});
-                          };
-
-                          popup.setLngLat(features[0].geometry.coordinates).setDOMContent(newDiv).addTo(map);
-                    }
-
-                    if (!features.length) {
-                      popup.remove();
-                    }
-
-                    
-                        
-                  }
-                  
-                });
-
-
-                map.on('click', function (e) {
-                  var selfself = self;
-                    // Use queryRenderedFeatures to get features at a click event's point
-                    // Use layer option to avoid getting results from other layers
-                    if(selfself.publicCalls){
-                      var features = map.queryRenderedFeatures(e.point, { layers: ['wiki-outer'] });
-                      // if there are features within the given radius of the click event,
-                    // fly to the location of the click event
-                    if (features.length) {
-                        // Get coordinates from the symbol and center the map on those coordinates
-                        // map.flyTo({center: features[0].geometry.coordinates});
-                        // console.log("location of point: ", features[0].toJSON());
-
-                        // selfself.showDetails = true;
-
-                        // console.log("point clicked: ", features);
-
-                        selfself.callDetails = features[0].properties;
-
-                        // selfself.updateActiveCall(features[0]);
-                        selfself.updateActiveCall(features[0]);
-
-                        var mobileElmnt = document.getElementById("mobile-" + features[0].properties.idx);
-                      
-
-                        mobileElmnt.scrollIntoView({block: "start", behavior: "smooth"});
-
-
-                        window.scrollTo( 0, 1000 );
-
-
-                        if (features.length) {
-                            map.setFilter("wiki-outer-hl", ["==", "idx", features[0].properties.idx]);
-                            map.setFilter("wiki-hl", ["==", "idx", features[0].properties.idx]);
-
-                            map.setFilter("wiki-pulse", ["==", "idx", features[0].properties.idx]);
-
-                        }
-
-                    }else{
-                      // selfself.showDetails = false;
-                    }
-                    }
-                    
-
-                    if (selfself.showSidebar){
-                      selfself.toggleSidebar();
-                    }
-                    
-
-                });
-
-
-                map.on('moveend', function (e){
-
-                  var center = map.getCenter();
-                  var zoom = map.getZoom();
-
-                  // var cachingLocation 
-
-                  
-
-                  var saveLocation = center.lat.toFixed(3) + "," + center.lng.toFixed(3) + "," + zoom.toFixed(2);
-
-                  try {
-                      localStorage.setItem("launchLocation", saveLocation);
-                      return true;
-                    } catch (error) {
-                      return false;
-                    }
-
-                  
-
-
-
-                });
-
-  
-
-
-
-
-  },
-  methods:{
-    getData: function(){
-      var self = this;
-      
-      self.getWikiData(map);
-
-    },
-    resetData: function(){
+    myLocation(location) {
+      if (!this.readyForSearch) return
+      if (this._marker) this._marker.remove()
+      const el = document.createElement('div')
+      el.className = 'dot fill-orange'
+      el.id = 'Dot'
+      const center = [location.longitude, location.latitude]
+      this._marker = new mapboxgl.Marker(el).setLngLat(center).addTo(this._map)
       this.resetWikiData()
+      this.moveTo({center, zoom: 12, offset: [0, -100]})
+    },
+    publicCalls() {
+      this.renderResults()
+    },
+    activeCall(item) {
+      if (!this.readyForSearch || !item.geometry) return
+      if (document.documentElement.clientWidth < 768 && !this.$route.query.article) {
+        this._map.panTo(item.geometry.coordinates, {offset: [0, -100]})
+      }
+      this.highlight(item.properties.idx)
     }
   },
-  beforeDestroy: function() {
-    window.removeEventListener('resize', resizeMapSoon);
-    window.removeEventListener('orientationchange', resizeMapSoon);
-    document.removeEventListener('visibilitychange', resizeMapSoon);
+  ready() {
+    if (!window.mapboxgl) {
+      this.mapError(unavailable)
+      return
+    }
+    const view = launchView()
+    mapboxgl.accessToken = 'pk.eyJ1IjoicnJsYXJhIiwiYSI6IkplNEFnUVUifQ.e5zd5QyoERZ2IHX0EU5pwg'
+    try {
+      if (!mapboxgl.supported()) {
+        this.mapError('This browser cannot display the map. Enable WebGL or try another browser.')
+        return
+      }
+      this._map = new mapboxgl.Map({
+        container: 'map',
+        style: 'mapbox://styles/mapbox/dark-v9',
+        center: view.center,
+        zoom: view.zoom,
+        maxBounds: [[-180, -85], [180, 85]]
+      })
+    } catch (error) {
+      this.mapError(unavailable)
+      return
+    }
 
-    resizeTimeouts.forEach(function(timeout) {
-      clearTimeout(timeout);
-    });
+    const map = this._map
+    this._startup = setTimeout(() => this.mapError(unavailable), 15000)
+    map.on('error', () => {
+      if (!this.readyForSearch && !this._styleReady) this.mapError(unavailable)
+    })
+    map.on('webglcontextlost', () => {
+      this.mapError('The map lost its graphics connection. Reload to restore the map.')
+    })
+    map.on('webglcontextrestored', () => {
+      if (this.readyForSearch) {
+        this.mapLoaded()
+        this.resizeSoon()
+      }
+    })
+    map.dragRotate.disable()
+    map.touchZoomRotate.disableRotation()
+    map.getCanvas().setAttribute('aria-label', 'Map')
+    map.getCanvas().addEventListener('touchmove', e => e.preventDefault(), {passive: false})
+    window.addEventListener('resize', this.resizeSoon)
+    window.addEventListener('orientationchange', this.resizeSoon)
+    document.addEventListener('visibilitychange', this.resizeSoon)
+    if (window.ResizeObserver) {
+      this._observer = new ResizeObserver(this.resizeMap)
+      this._observer.observe(document.getElementById('map'))
+    }
+    this.resizeSoon()
+
+    map.on('style.load', () => {
+      this._styleReady = true
+      map.addSource('call-points', {
+        type: 'geojson', data: {type: 'FeatureCollection', features: []}
+      })
+      const circle = (id, radius, color, opacity, highlighted) => {
+        const layer = {
+          id, type: 'circle', source: 'call-points',
+          paint: {'circle-radius': radius, 'circle-color': color, 'circle-opacity': opacity}
+        }
+        if (highlighted) layer.filter = ['==', 'idx', '']
+        map.addLayer(layer)
+      }
+      circle('wiki-outer', 10, '#ffffff', 0.1)
+      circle('wiki', 5, '#ffffff', 1)
+      circle('wiki-outer-hl', 14, '#ffffff', 0.8, true)
+      circle('wiki-hl', 10, '#4fc08d', 1, true)
+    })
+    map.on('load', () => {
+      clearTimeout(this._startup)
+      this.readyForSearch = true
+      this.mapLoaded()
+      this.resizeSoon()
+      // A shared article and the map style can finish in either order.
+      this.renderResults()
+    })
+    this._popup = new mapboxgl.Popup({closeButton: false, closeOnClick: false})
+    map.on('mousemove', event => {
+      if (!this.publicCalls) return
+      const article = this.atPoint(event.point)
+      map.getCanvas().style.cursor = article ? 'pointer' : ''
+      this._popup.remove()
+      if (!article) return
+      const label = document.createElement('div')
+      label.textContent = article.properties.idx
+      label.onclick = () => this.selectPin(article)
+      this._popup.setLngLat(article.geometry.coordinates).setDOMContent(label).addTo(map)
+    })
+    map.on('click', event => {
+      const article = this.atPoint(event.point)
+      if (article) this.selectPin(article)
+      if (this.showSidebar) this.toggleSidebar()
+    })
+
+    map.on('move', () => {
+      // A drag or zoom invalidates the pending area, a same-size resize does not.
+      if (this.loading && this._queryView !== this.viewKey()) cancelAreaRequest()
+    })
+    map.on('moveend', () => {
+      // Mapbox 0.24 emits moveend on resize even during a flyTo animation.
+      if (map.isEasing()) return
+      if (this.queued) this.getData()
+      const center = map.getCenter()
+      try {
+        window.localStorage.setItem('launchLocation',
+          [center.lat.toFixed(3), center.lng.toFixed(3), map.getZoom().toFixed(2)].join(','))
+      } catch (error) {
+        // Saving the viewport is optional.
+      }
+    })
+  },
+  methods: {
+    resizeMap() {
+      if (this._map) this._map.resize()
+    },
+    resizeSoon() {
+      this.resizeMap()
+      clearTimeout(this._resize)
+      this._resize = setTimeout(this.resizeMap, 450)
+    },
+    moveTo(options) {
+      this.queued = false
+      if (!this.readyForSearch) return
+      this.resizeSoon()
+      this._map.flyTo(options)
+    },
+    viewKey() {
+      const center = this._map.getCenter()
+      return [center.lat.toFixed(6), center.lng.toFixed(6), this._map.getZoom().toFixed(4)].join(',')
+    },
+    getData() {
+      if (!this.readyForSearch || this.loading) return
+      // The camera can still be travelling when Find first becomes visible.
+      if (this._map.isEasing()) {
+        this.queued = true
+        return
+      }
+      this.queued = false
+      this._queryView = this.viewKey()
+      this.getWikiData(this._map)
+    },
+    renderResults() {
+      if (!this.readyForSearch) return
+      const data = this.publicCalls
+      const map = this._map
+      map.getSource('call-points').setData(data || {type: 'FeatureCollection', features: []})
+      if (data && data.features.length === 1 && data.features[0] === this.activeCall) {
+        map.jumpTo({center: this.activeCall.geometry.coordinates, zoom: 14})
+        this.highlight(this.activeCall.properties.idx)
+      } else {
+        this.highlight('')
+      }
+    },
+    highlight(id) {
+      this._popup.remove()
+      this._map.setFilter('wiki-outer-hl', ['==', 'idx', id])
+      this._map.setFilter('wiki-hl', ['==', 'idx', id])
+    },
+    atPoint(point) {
+      if (!this.readyForSearch || !this.publicCalls) return
+      const hit = this._map.queryRenderedFeatures(point, {layers: ['wiki-outer']})[0]
+      // Rendered properties are flattened by Mapbox. Use the original article.
+      return hit && this.publicCalls.features.find(item => item.properties.idx === hit.properties.idx)
+    },
+    selectPin(article) {
+      this.updateActiveCall(article)
+      const card = document.getElementById('mobile-' + article.properties.idx)
+      if (card) card.scrollIntoView({block: 'nearest', inline: 'center', behavior: 'smooth'})
+    }
+  },
+  beforeDestroy() {
+    window.removeEventListener('resize', this.resizeSoon)
+    window.removeEventListener('orientationchange', this.resizeSoon)
+    document.removeEventListener('visibilitychange', this.resizeSoon)
+    if (this._observer) this._observer.disconnect()
+    clearTimeout(this._resize)
+    clearTimeout(this._startup)
+    cancelAreaRequest()
+    if (this._map) {
+      this._map.remove()
+      this._map = null
+    }
   }
 }
 </script>
@@ -670,6 +351,7 @@ export default {
   height: 50px;
 }
 .searchAgain{
+  border: 0;
   position: absolute;
     bottom: 170px;
     left: 20px;

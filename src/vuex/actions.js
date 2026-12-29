@@ -1,21 +1,18 @@
 import Vue from 'vue'
 import VueResource from 'vue-resource'
 
-import ls from 'local-storage'
-
-// import Wiki from "../lib/wiki"
-import Wiki2Geojson from '../lib/Wiki2Geojson'
+import Wiki2Geojson from '../lib/wiki2geojson'
 
 import Distance from '../lib/Distance'
 
 import storeState  from './store'
 
-import notification from '../notification'
+let areaRequest = 0
 
 Vue.use(VueResource)
 
 
-var wikiAPI = "https://dbpedia.org/sparql/?default-graph-uri=http://dbpedia.org"
+const wikiAPI = 'https://dbpedia.org/sparql?format=application%2Fsparql-results%2Bjson&default-graph-uri=http://dbpedia.org'
 var wikipediaAPI = "https://en.wikipedia.org/w/api.php"
 var WIKIPEDIA_TITLE_BATCH_SIZE = 50
 
@@ -74,10 +71,12 @@ function fetchWikipediaExtracts(features) {
   for (var i = 0; i < titles.length; i += WIKIPEDIA_TITLE_BATCH_SIZE) {
     requests.push(Vue.http({
       url: wikipediaAPI,
+      timeout: 12000,
       method: 'GET',
       data: {
         action: 'query',
         prop: 'extracts',
+        exlimit: WIKIPEDIA_TITLE_BATCH_SIZE,
         exintro: 1,
         explaintext: 1,
         redirects: 1,
@@ -170,8 +169,8 @@ function groupDuplicateFeatures(features) {
   return groupedFeatures
 }
 
-export const articleToggle = ( { dispatch }) => {
-  dispatch('TOGGLE_ARTICLE')
+export const mapError = ({ dispatch }, message) => {
+  dispatch('MAP_ERROR', message)
 }
 
 export const toggleHome = ( { dispatch }) => {
@@ -226,14 +225,8 @@ export const showLoader = ({ dispatch }, bool) => {
 export const showModalImage = ({ dispatch }) => {
   dispatch('SHOW_MODALIMAGE')
 }
-export const showModal = ({ dispatch }, wait) => {
-  // setTimeout(function () {
-          
-  //         dispatch('SHOW_MODAL')
-
-  // }, wait)
-  dispatch('SHOW_MODAL')
-  
+export const showModal = ({ dispatch }, visible) => {
+  dispatch('SHOW_MODAL', visible)
 }
 export const getMyLocation = ({ dispatch }) => {
   dispatch('GET_MY_LOCATION')
@@ -258,41 +251,40 @@ export const updatedBasemap = ({ dispatch }) => {
 export const filterCalls = ({ dispatch }, list) => {
   dispatch('FILTER_CALLS', list)
 }
-export const searchChangeLocation = ({ dispatch }, loc) => {
-  dispatch('SEARCH_CHANGE_LOCATION', loc)
+export const searchChangeLocation = (store, loc) => {
+  resetWikiData(store)
+  store.dispatch('SEARCH_CHANGE_LOCATION', loc)
 }
+
+// Invalidate both the bounds query and the later Wikipedia enrichment step.
+export const cancelAreaRequest = () => {
+  areaRequest++
+  storeState.state.showLoader = false
+}
+
 export const resetWikiData = ({ dispatch }) => {
-
-  var clearData = null;
-
-  dispatch('RECEIVED_WIKI_GEOJSON', clearData)
+  cancelAreaRequest()
+  dispatch('RECEIVED_WIKI_GEOJSON', null)
 }
-export const getRecentSearch = ({ dispatch }) => {
-
-
-  dispatch('GET_RECENT_SEARCH', clearData)
-}
-
 
 export const gotArticleOnLoad = ({ dispatch }, article) => {
-
-
-  dispatch('RECEIVED_WIKI_GEOJSON', article)
+  cancelAreaRequest()
+  dispatch('SET_ACTIVE_CALL', article)
+  dispatch('RECEIVED_WIKI_GEOJSON', article.geometry ? {
+    type: 'FeatureCollection',
+    features: [article]
+  } : null)
 }
 
-
-
 export const getWikiData = ({ dispatch }, map) => {
+    const request = ++areaRequest
+    const bounds = map.getBounds()
+    const south = bounds.getSouth()
+    const west = bounds.getWest()
+    const north = bounds.getNorth()
+    const east = bounds.getEast()
 
-    // var wikiGeojson = Wiki.getWikiData(map);
-        var map_bounds = map.getBounds();
-
-        var south = map_bounds.getSouth();
-        var west = map_bounds.getWest();
-        var north = map_bounds.getNorth();
-        var east = map_bounds.getEast();
-
-        var query = "SELECT DISTINCT (str(?labelValue) as ?label) ?lat ?lng (str(COALESCE(?abstractValue, ?descriptionValue, \"\")) as ?abstract) ?link ?thumbnail ?image (str(COALESCE(?wikiPageIDValue, \"\")) as ?wikiPageID) "+
+    const query = "SELECT DISTINCT (str(?labelValue) as ?label) ?lat ?lng (str(COALESCE(?abstractValue, ?descriptionValue, \"\")) as ?abstract) ?link ?thumbnail ?image (str(COALESCE(?wikiPageIDValue, \"\")) as ?wikiPageID) "+
         "WHERE {?res rdfs:label ?labelValue. ?res <http://www.w3.org/2003/01/geo/wgs84_pos#lat> ?lat. ?res "+
         "<http://www.w3.org/2003/01/geo/wgs84_pos#long> ?lng. ?res foaf:isPrimaryTopicOf ?link. "+
         "?res <http://dbpedia.org/ontology/thumbnail> ?thumbnail. ?res foaf:depiction ?image. "+
@@ -303,111 +295,44 @@ export const getWikiData = ({ dispatch }, map) => {
         "AND LANG(?labelValue)='en' )} ORDER BY ?label Limit 250";
 
 
-        if (map.getZoom() > 3.3){
-          // console.log("getData");
-          // GET request
-          storeState.state.showLoader = true;
-      Vue.http({
-        url: wikiAPI, 
-        method: 'GET',
-        type: 'jsonp',
-        data: {
-            query: query
+    const state = storeState.state
+    state.showError = false
+    state.showTooZoomedOut = map.getZoom() <= 3.3
+    state.showLoader = !state.showTooZoomedOut
+    if (state.showTooZoomedOut) return
+
+    Vue.http({
+      url: wikiAPI,
+      timeout: 45000,
+      method: 'GET',
+      data: {query}
+    }).then(response => {
+      if (request !== areaRequest) return
+
+      const data = Wiki2Geojson.parse(response.data.results.bindings, {
+        Point: ['lat', 'lng'], extra: {active: false, visible: true}
+      })
+      data.features.forEach(item => {
+        item.properties.idx = item.properties.label.value
+        item.properties.link.value = item.properties.link.value.replace(/^http:/, 'https:')
+        if (state.foundMe) {
+          const [longitude, latitude] = item.geometry.coordinates
+          item.properties.distance = Distance.getDistances({latitude, longitude}, state.myLocation)
         }
-        }).then(function (response) {
-          // success callback
-          // console.log("response: ", response);
+      })
 
-          var wikiToGeosjonData = Wiki2Geojson.parse(response.data.results.bindings, {Point: ['lat', 'lng'],
-                    extra: {
-                        'active': false,
-                        'visible': true
-                    }
-                });
-          
-
-          var updatedGeoJsonData = {
-                        "type": "FeatureCollection",
-                        "features": []
-                      };
-                    
-
-          wikiToGeosjonData.features.forEach(function(x) {
-
-              var item = {}
-
-              item = x;
-
-
-
-              item.properties.idx = x.properties.label.value;
-
-              if (storeState.state.foundMe){
-                // console.log("Apply distance");
-                // Distance.getDistances(callLocation, this.myLocation)
-
-                var tempWikiLoc = {
-                    latitude: x.geometry.coordinates[1],
-                    longitude: x.geometry.coordinates[0]
-                }
-
-                // Distance.getDistances(callLocation, storeState.state.myLocation)
-
-                item.properties.distance = Distance.getDistances(tempWikiLoc, storeState.state.myLocation);
-
-                // console.log("item: ", item);
-              }
-
-
-              updatedGeoJsonData.features.push(item)
-            
-            });
-
-          fetchWikipediaExtracts(updatedGeoJsonData.features).then(function() {
-            updatedGeoJsonData.features = groupDuplicateFeatures(updatedGeoJsonData.features)
-
-            if (storeState.state.foundMe){
-
-              var sortedList = updatedGeoJsonData.features.sort(function(a,b) {
-                      return a.properties.distance - b.properties.distance
-                  });
-
-              updatedGeoJsonData.features = [];
-
-              // console.table(sortedList);
-
-              updatedGeoJsonData.features = sortedList;
-
-            }
-
-            // console.log("updatedGeoJsonData", updatedGeoJsonData.features);
-            // return wikiToGeosjonData;
-            dispatch('RECEIVED_WIKI_GEOJSON', updatedGeoJsonData)
-
-            // if (("Notification" in window)) {
-            //   // This browser does support desktop notification
-            //   notification.searchSuccess();
-            // }
-
-            storeState.state.showLoader = false;
-          })
-
-          
-      }, function (response) {
-          // error callback
-          // alert("Error", response);
-          storeState.state.showLoader = false;
-
-          storeState.state.showError = true;
-
-      });
-        }else {
-          // console.log("Do not get Data");
-          storeState.state.showTooZoomedOut = true;
+      return fetchWikipediaExtracts(data.features).then(() => {
+        if (request !== areaRequest) return
+        data.features = groupDuplicateFeatures(data.features)
+        if (state.foundMe) {
+          data.features.sort((a, b) => a.properties.distance - b.properties.distance)
         }
-
-  
-
-  
-
+        state.showLoader = false
+        dispatch('RECEIVED_WIKI_GEOJSON', data)
+      })
+    }).catch(() => {
+      if (request !== areaRequest) return
+      state.showLoader = false
+      state.showError = true
+    })
 }

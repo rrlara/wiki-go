@@ -1,5 +1,6 @@
 <template>
-      <div class="modal is-active">
+      <div class="modal is-active" role="dialog" aria-modal="true" aria-label="Photo gallery">
+        <button class="galleryClose" aria-label="Close gallery" @click="showModalImage()"><i class="fa fa-times" aria-hidden="true"></i></button>
         <div class="modal-background" @click="showModalImage()"></div>
         <div class="modal-content">
         <div class="imageIndex" v-if="images.length > 1">
@@ -8,12 +9,12 @@
         <div class="imgSpinner" v-show="imgLoading">
               <img src="../../../static/loading-spin.svg">
         </div>
-        <div class="chevron prev" @click="prev" v-show="currentNumber != 0">
+        <button class="chevron prev" aria-label="Previous photo" @click="prev" v-show="currentNumber != 0">
               <i class="fa fa-chevron-left" aria-hidden="true"></i>
-            </div>
-            <div class="chevron next" @click="next" v-show="currentNumber + 1 != images.length">
+            </button>
+            <button class="chevron next" aria-label="Next photo" @click="next" v-show="currentNumber + 1 != images.length">
               <i class="fa fa-chevron-right" aria-hidden="true"></i>
-            </div>
+            </button>
           <p class="image is-4by3">
             <img id="imgGal" :src="images[Math.abs(currentNumber) % images.length]" v-show="!imgLoading"/>
           </p>
@@ -109,6 +110,20 @@ import { showModalImage } from '../../vuex/actions'
   top: 48%;
   left: 47%;
 }
+.galleryClose, .chevron {
+  background: transparent;
+  color: white;
+  border: none;
+}
+
+.galleryClose {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  font-size: 24px;
+  z-index: 12;
+}
+
 .chevron{
   position: absolute;
   z-index: 10;

@@ -4,24 +4,23 @@
     
 <div class="favorites clearfix">
 
-    <div class="favMapWrapper" :class="{activeMap: activeFavMap && hasItems}">
+    <div v-show="!mapError" class="favMapWrapper" :class="{activeMap: activeFavMap && hasItems}">
       <div id="favMap"></div>
     </div>
 
     <div class="textContainer">
       <span class="previousPlaceText">Favorites</span>
-      <span class="clearAll" @click="clearAllFavorite()" style="cursor: pointer;">Clear all</span>
+      <button v-if="hasItems" class="clearAll" @click="clearAllFavorite(), deleteFav()">Clear all</button>
     </div>
     <div class="favListContainer">
+      <p role="alert" v-if="favoritesNotSaved">Bookmark changes are temporary. Your browser could not save them.</p>
       <ul v-show="hasItems">
-          <li v-for="item in favList" :class="activeClass(item)" @click="makeFavMapActive(), hit(item)"
-          v-touch:swipe="deleteFavorite($index), deleteFav()"
-          v-touch-options:swipe="{ direction: 'horizontal' }"
-          >
-              <span class="name">{{item.properties.label.value}}</span>
-              <span class="screen-name" ><a href="{{item.properties.link.value}}" target="_blank">wikipedia link</a> &nbsp;<span v-if="foundMe" class="distIndicator">{{updateDistances(item)}} away</span></span>
-              <span class="close-name"
-              @click="deleteFavorite($index), deleteFav()">Delete</span>
+          <li v-for="item in favList" :class="activeClass(item)"
+            v-touch:swipe="deleteFavorite($index), deleteFav()"
+            v-touch-options:swipe="{ direction: 'horizontal' }">
+              <button class="name" @click="makeFavMapActive(), hit(item)" :disabled="!!mapError || !item.geometry">{{item.properties.label.value}}</button>
+              <span class="screen-name"><a :href="item.properties.link.value" target="_blank" rel="noopener">Wikipedia link</a> <span v-if="foundMe && item.geometry" class="distIndicator">{{updateDistances(item)}} away</span></span>
+              <button class="close-name" :aria-label="'Delete ' + item.properties.label.value" @click="deleteFavorite($index), deleteFav()">Delete</button>
           </li>
       </ul>
     </div>
@@ -32,186 +31,97 @@
 </template>
 <script>
 
-import { searchChangeLocation, 
-        isSearching, 
-        resetWikiData, 
-        saveSearchPlace, 
-        fecthRecentSearch,
-        deleteFavorite,
-        clearAllFavorite
-
-         } from '../../vuex/actions'
-
+import {deleteFavorite, clearAllFavorite} from '../../vuex/actions'
 import Distance from '../../lib/Distance'
 
-import MapboxClient from 'mapbox'
-
-var favMap;
-
+let favMap
 
 export default {
-  name: "Favorites",
-  // mixins: [VuefavoritesMixin],
+  name: 'Favorites',
   vuex: {
     getters: {
-      publicCalls: state => state.publicCalls,
-      previousSearch: state => state.recentSearch,
       favoritesList: state => state.favoritesList,
+      favoritesNotSaved: state => state.favoritesNotSaved,
+      mapError: state => state.mapError,
       myLocation: state => state.myLocation,
       foundMe: state => state.foundMe
     },
-    actions:{
-      searchChangeLocation,
-      isSearching,
-      resetWikiData,
-      saveSearchPlace,
-      fecthRecentSearch,
-      deleteFavorite,
-      clearAllFavorite
+    actions: {deleteFavorite, clearAllFavorite}
+  },
+  beforeDestroy() {
+    if (favMap) favMap.remove()
+    favMap = null
+  },
+  data() {
+    return {activeFavMap: false, activeFav: null}
+  },
+  watch: {
+    activeFav() {
+      this.drawFavorite()
     }
-  },
-  ready(){
-    var self = this; 
-
-    mapboxgl.accessToken = 'pk.eyJ1IjoicnJsYXJhIiwiYSI6IjNjSlJmUkkifQ.PlJc5PGK-7-EDMmsfqYKfg';
-
-    favMap = new mapboxgl.Map({
-        container: 'favMap',
-        style: 'mapbox://styles/mapbox/light-v9',
-        center: [-122.8,47.6],
-        zoom: 10
-
-    });
-
-    // disable map rotation using right click + drag
-    favMap.dragRotate.disable();
-
-    // disable map rotation using touch rotation gesture
-    favMap.touchZoomRotate.disableRotation();
-
-    favMap.on('style.load', function () {
-
-          favMap.addSource('favPoint', {
-              "type": "geojson",
-              "data": {
-                "type": "FeatureCollection",
-                "features": []
-              }
-            });
-
-          favMap.addLayer({
-              "id": "favPoint",
-              "source": "favPoint",
-              "type": "circle",
-              "paint": {
-                "circle-radius": 7,
-                "circle-color": "#4fc08d"
-              }
-            }); 
-
-      }); 
-
-
-    
-  },
-  data () {
-    return {
-      limit: 5,
-      src: 'https://api.mapbox.com/geocoding/v5/mapbox.places/',
-      onHit (item) {
-        window.location.href = 'http://twitter.com/' + item.screen_name
-      },
-      items: [],
-      query: '',
-      current: -1,
-      loading: false,
-      activeFavMap: false,
-      activeFav: null
-    }
-  },
-  watch:{
-
-    'activeFav': function(){
-
-
-      if (this.activeFav == null){
-        favMap.getSource('favPoint').setData({
-                          "type": "FeatureCollection",
-                          "features": []
-                        });
-      }else{
-
-        var self = this;
-      
-      var point = {
-            "type": "Point",
-            "coordinates": [self.activeFav.geometry.coordinates[0], self.activeFav.geometry.coordinates[1]]
-          };
-
-          favMap.getSource('favPoint').setData(point);
-
-          favMap.panTo([self.activeFav.geometry.coordinates[0], self.activeFav.geometry.coordinates[1]],
-                {
-                  zoom: 12,
-                });
-
-      }
-
-      
-
-
-    }
-
-
-  },
-  computed: {
-    favList: function (){
-      var self = this;
-      return self.favoritesList;
-    },
-    hasItems () {
-      var self = this;
-      return this.favoritesList.length > 0
-    },
   },
   methods: {
-
-    updateDistances: function(fav){
-          var self = this;
-          var callLocation = {
-              latitude: fav.geometry.coordinates[1],
-              longitude: fav.geometry.coordinates[0]
-          }
-
-          return Distance.getDistances(callLocation, this.myLocation) + ' mi'
-        
-      },
-
-    deleteFav () {
-      this.activeFav = null;
-    },
-  
-    setActive (index) {
-      this.current = index
-    },
-
-    activeClass (fav) {
-      return {
-        active: this.activeFav == fav
+    drawFavorite() {
+      if (!favMap || !this._styleReady) return
+      const source = favMap.getSource('favPoint')
+      if (!this.activeFav || !this.activeFav.geometry) {
+        source.setData({type: 'FeatureCollection', features: []})
+        return
       }
+      const point = this.activeFav.geometry
+      source.setData(point)
+      favMap.panTo(point.coordinates)
     },
-
-    hit (fav) {
-    
-      var self = this;
-
-      self.activeFav = fav;
-
-      
+    updateDistances(fav) {
+      const [longitude, latitude] = fav.geometry.coordinates
+      return Distance.getDistances({latitude, longitude}, this.myLocation) + ' mi'
+    },
+    deleteFav() {
+      this.activeFav = null
+    },
+    activeClass(fav) {
+      return {active: this.activeFav === fav}
+    },
+    hit(fav) {
+      this.activeFav = fav
     },
     makeFavMapActive (){
-      this.activeFavMap = true;
-      favMap.resize();
+      if (this.mapError || !window.mapboxgl) return
+      if (!favMap) {
+        try {
+          favMap = new mapboxgl.Map({
+            container: 'favMap',
+            style: 'mapbox://styles/mapbox/light-v9',
+            center: [-122.8, 47.6],
+            zoom: 10
+          })
+        } catch (error) {
+          return
+        }
+        favMap.dragRotate.disable()
+        favMap.touchZoomRotate.disableRotation()
+        favMap.on('style.load', () => {
+          favMap.addSource('favPoint', {
+            type: 'geojson', data: {type: 'FeatureCollection', features: []}
+          })
+          favMap.addLayer({
+            id: 'favPoint', source: 'favPoint', type: 'circle',
+            paint: {'circle-radius': 7, 'circle-color': '#4fc08d'}
+          })
+          this._styleReady = true
+          this.drawFavorite()
+        })
+      }
+      this.activeFavMap = true
+      this.$nextTick(() => favMap.resize())
+    }
+  },
+  computed: {
+    favList() {
+      return this.favoritesList
+    },
+    hasItems() {
+      return this.favoritesList.length > 0
     }
   }
 }
@@ -320,7 +230,18 @@ export default {
   color: white;
 }
 
+.favorites button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+
 .favorites .name {
+  width: 100%;
+
   font-weight: 700;
   font-size: 18px;
 }

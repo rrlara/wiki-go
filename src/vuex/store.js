@@ -3,7 +3,7 @@ import Vuex from 'vuex'
 
 import VueResource from 'vue-resource'
 
-import ls from 'local-storage'
+import { readList, saveList } from '../lib/ls'
 
 Vue.use(VueResource)
 Vue.use(Vuex)
@@ -14,6 +14,7 @@ var FAVORITES = 'favorites'
 const state = {
   myLocation: {},
   foundMe: false,
+  locating: false,
   sidebarShow: false,
   isSearching: false,
   publicCalls: null,
@@ -26,6 +27,7 @@ const state = {
   showLoader: false,
   recentSearch: [],
   favoritesList: [],
+  favoritesNotSaved: false,
   showFavorites: false,
   showShare: false,
   showError: false,
@@ -34,20 +36,22 @@ const state = {
   locationErrorMessage: '',
   mapHasNotLoaded: true,
   showHome: false,
-  noArticle: false
+  mapError: ''
 
 }
 
 const mutations = {
 
-  TOGGLE_ARTICLE (state) {
-    state.noArticle = !state.noArticle;
+  MAP_ERROR (state, message) {
+    state.mapHasNotLoaded = false
+    state.mapError = message
   },
 
   TOGGLE_HOME (state) {
     state.showHome = !state.showHome;
   },
   MAP_LOADED (state) {
+    state.mapError = ''
     state.mapHasNotLoaded = false;
   },
   TOGGLE_TOOZOOMEDOUT (state) {
@@ -61,106 +65,42 @@ const mutations = {
     state.locationErrorMessage = '';
   },
   TOGGLE_SHARE (state) {
+    state.sidebarShow = false
     state.showShare = !state.showShare;
   },
   CLEAR_ALL_FAVORITE (state) {
-
-    var clearFavorites = [];
-
-    state.favoritesList = clearFavorites
-
-    try {
-        localStorage.setItem(FAVORITES, JSON.stringify(state.favoritesList));
-        return true;
-      } catch (error) {
-        return false;
-      }
-
-    
-
+    state.favoritesList = []
+    state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   DELETE_FAVORITE (state, index) {
-
-    state.favoritesList.splice(index, 1);
-
-    try {
-        localStorage.setItem(FAVORITES, JSON.stringify(state.favoritesList));
-        return true;
-      } catch (error) {
-        return false;
-      }
-
-    
-
+    state.favoritesList.splice(index, 1)
+    state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   DELETE_FAVORITE_NAME (state, name) {
-
-    function deleteElement(element, index, array) {
-        if (name === element.properties.idx){
-          state.favoritesList.splice(index, 1);
-
-          try {
-              localStorage.setItem(FAVORITES, JSON.stringify(state.favoritesList));
-              return true;
-            } catch (error) {
-              return false;
-            }
-        }
-      }
-    state.favoritesList.forEach( deleteElement );
+    state.favoritesList = state.favoritesList.filter(item => item.properties.idx !== name)
+    state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   TOGGLE_FAVORITES (state) {
-    state.showFavorites = !state.showFavorites;
+    state.sidebarShow = false
+    state.showFavorites = !state.showFavorites
   },
   SAVE_TO_FAVORITES (state, fav) {
-
-    if(state.favoritesList.length >=20){
-
-      state.favoritesList.shift();
-
-    }
-
     state.favoritesList.push(fav)
-
-    try {
-        localStorage.setItem(FAVORITES, JSON.stringify(state.favoritesList));
-        return true;
-      } catch (error) {
-        return false;
-      }
-
-    
+    state.favoritesNotSaved = !saveList(FAVORITES, state.favoritesList)
   },
   FETCH_FAVORITES (state) {
-    var favList = JSON.parse(localStorage.getItem(FAVORITES) || '[]');
-
-    state.favoritesList = favList;
-
+    state.favoritesList = readList(FAVORITES).filter(item =>
+      item && item.properties && item.properties.label && item.properties.link &&
+      (item.geometry === null || (item.geometry && Array.isArray(item.geometry.coordinates))))
   },
   SAVE_SEARCH_PLACE (state, place) {
-
-    if(state.recentSearch.length >=5){
-
-      state.recentSearch.shift();
-
-    }
-
+    if (state.recentSearch.length >= 5) state.recentSearch.shift()
     state.recentSearch.push(place)
-
-    try {
-        localStorage.setItem(SEARCHS_KEY, JSON.stringify(state.recentSearch));
-        return true;
-      } catch (error) {
-        return false;
-      }
-
-    
+    saveList(SEARCHS_KEY, state.recentSearch)
   },
   FETCH_RECENT_SEARCH (state) {
-    var savePlaces = JSON.parse(localStorage.getItem(SEARCHS_KEY) || '[]');
-
-    state.recentSearch = savePlaces;
-
+    state.recentSearch = readList(SEARCHS_KEY).filter(place =>
+      place && place.name && place.geometry && Array.isArray(place.geometry.coordinates))
   },
   SHOW_LOADER (state) {
     state.showLoader = !state.showLoader;
@@ -168,8 +108,9 @@ const mutations = {
   SHOW_MODALIMAGE (state) {
     state.showModalWithImage = !state.showModalWithImage;
   },
-  SHOW_MODAL (state) {
-    state.showModal = !state.showModal;
+  SHOW_MODAL (state, visible) {
+    state.showModal = visible
+    if (!visible) state.showModalWithImage = false
   },
   FILTER_CALLS (state, list) {
     // console.log("list: ", list);
@@ -204,20 +145,19 @@ const mutations = {
     state.satellite = !state.satellite;
   },
   SEARCH_CHANGE_LOCATION (state, loc) {
-    // console.log("loc: ", loc);
-    state.changeLocation = loc
+    state.changeLocation = {coordinates: loc.coordinates.slice()}
 
     state.isSearching = false;
   },
   GET_MY_LOCATION (state) {
-    state.showLoader = true;
+    state.locating = true;
     state.showLocationError = false;
     state.locationErrorMessage = '';
 
     function show_location_error(message) {
       state.locationErrorMessage = message;
       state.showLocationError = true;
-      state.showLoader = false;
+      state.locating = false;
     }
 
     if (!navigator.geolocation) {
@@ -256,7 +196,7 @@ const mutations = {
                     state.showLocationError = false;
                     state.locationErrorMessage = '';
 
-                    state.showLoader = false;
+                    state.locating = false;
                   
                 }
 
@@ -288,6 +228,7 @@ const mutations = {
     state.sidebarShow = !state.sidebarShow;
   },
   IS_SEARCHING(state){
+    state.sidebarShow = false
     state.isSearching = !state.isSearching;
   },
   IN_DIRECTION_MODE(state){

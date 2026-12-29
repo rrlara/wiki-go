@@ -1,68 +1,51 @@
 <template>
 <div>
-    <h3 v-show="noArticle">No Article Found</h3>
 
     <modalimage v-if="showModalImageInfo" :images="images"></modalimage>
 
-    <div class="modal-full" v-if="showModalInfo">
-              <div class="modal-full-wrapper" :class="{appear: activeCall.properties}" v-if="activeCall.properties">
+    <div class="modal-full">
+              <div class="modal-full-wrapper appear">
                   <div class="header">
 
                     <h3>{{activeCall.properties.label.value}}</h3>
 
-                      <div style="min-height: 100px; position: relative;">
-
-                      <div class="gallery" @click.prevent="showModalImage()" v-show="images.length > 1">
-                        <i class="fa fa-clone" aria-hidden="true"></i>
+                      <div v-if="currentImageUrl" style="min-height: 100px; position: relative;">
+                        <button class="gallery" aria-label="Open photo gallery" @click="showModalImage()" v-show="images.length > 1">
+                          <i class="fa fa-clone" aria-hidden="true"></i>
+                        </button>
+                        <button class="groupPager groupPagerPrev" aria-label="Previous record" @click="previousGroupedImage()" v-show="hasGroupedImages">
+                          <i class="fa fa-chevron-left" aria-hidden="true"></i>
+                        </button>
+                        <button class="groupPager groupPagerNext" aria-label="Next record" @click="nextGroupedImage()" v-show="hasGroupedImages">
+                          <i class="fa fa-chevron-right" aria-hidden="true"></i>
+                        </button>
+                        <span class="groupCounter" v-show="hasGroupedImages">{{groupedImageIndex + 1}} of {{groupedImages.length}}</span>
+                        <img width="100%" style="max-width: none;" :src="currentImageUrl" :alt="activeCall.properties.label.value">
                       </div>
-
-                      <button class="groupPager groupPagerPrev" @click.prevent="previousGroupedImage()" v-show="hasGroupedImages">
-                        <i class="fa fa-chevron-left" aria-hidden="true"></i>
-                      </button>
-                      <button class="groupPager groupPagerNext" @click.prevent="nextGroupedImage()" v-show="hasGroupedImages">
-                        <i class="fa fa-chevron-right" aria-hidden="true"></i>
-                      </button>
-                      <span class="groupCounter" v-show="hasGroupedImages">{{groupedImageIndex + 1}} of {{groupedImages.length}}</span>
-
-                      <img width="100%" style="max-width: none;" src="{{currentImageUrl | replaceHttp }}?width=600" alt="Smiley face" v-cloak>
-                      </div>
-
                   </div>
                   <slot name="content">
 
-                      <mini :location="activeCall.geometry.coordinates" v-if="activeCall.geometry.coordinates"></mini>
-                      
-                      <p style="text-align: center; font-size: 20px;">
-                      <span>
-                      
-                      <i class="fa fa-twitter-square" aria-hidden="true" style="float:left;" 
-                      v-twitter-modal="postInfo"
-                      ></i>
-
-                      <!-- <a :href="getSocialObject()" target="_blank">link
-                      </a> -->
-
-                      <i class="fa fa-bookmark-o" aria-hidden="true" @click="saveToFavorites(activeCall)" v-if="itemExistInFavorites(favoritesList, activeCall)"></i>
-                      <i class="fa fa-bookmark hearColor" aria-hidden="true" v-else @click="deleteFavoriteByName(activeCall.properties.label.value)"></i>
-
-                      <i class="fa fa-facebook-square" aria-hidden="true" style="float:right;" v-facebook-modal="postInfo"
-                      ></i>
-                      </span>
+                      <mini :location="activeCall.geometry.coordinates" v-if="activeCall.geometry && !mapError"></mini>
+                      <p class="articleActions">
+                        <a aria-label="Share article on Twitter" :href="links.twitter" target="_blank" rel="noopener">
+                          <i class="fa fa-twitter-square" aria-hidden="true"></i>
+                        </a>
+                        <button class="favoriteToggle" aria-label="Bookmark article" :aria-pressed="saved ? 'true' : 'false'" @click="toggleBookmark">
+                          <i class="fa" :class="saved ? 'fa-bookmark hearColor' : 'fa-bookmark-o'" aria-hidden="true"></i>
+                        </button>
+                        <a aria-label="Share article on Facebook" :href="links.facebook" target="_blank" rel="noopener">
+                          <i class="fa fa-facebook-square" aria-hidden="true"></i>
+                        </a>
                       </p>
+                      <p v-if="favoritesNotSaved" role="alert">Bookmark changes are temporary. Your browser could not save them.</p>
                       <p>
-                      <!-- Trigger -->
                         <button class="copy-btn" data-clipboard-target="#foo">
                             <img src="../../../static/clippy.svg" alt="Copy to clipboard" class="clippyImage">
                         </button>
-                        <input id="foo" :value="getUrlToCopy">
+                        <input id="foo" aria-label="Article link" readonly :value="getUrlToCopy">
                       </p>
-                      <!-- <p v-else style="text-align: center;"><i class="fa fa-heart" aria-hidden="true"></i>
-                      </p> -->
                       <p>{{activeCall.properties.abstract.value}}</p>
-                      <p><a href="{{activeCall.properties.link.value}}" target="_blank">Wikipedia link</a></p>
-                      
-                      <!-- <mini :location="activeCall.geometry.coordinates"></mini> -->
-                      
+                      <p><a :href="activeCall.properties.link.value" target="_blank" rel="noopener">Wikipedia link</a></p>
                   </slot>
               </div>
           </div>
@@ -70,281 +53,85 @@
 </template>
 
 <script>
-import { showModal, saveToFavorites, deleteFavoriteByName, updateActiveCall, gotArticleOnLoad, articleToggle, showModalImage } from '../../vuex/actions'
-
-import checkExist from '../../lib/helper'
-
+import { saveToFavorites, deleteFavoriteByName, showModalImage } from '../../vuex/actions'
+import { validId, mapUrl, shareLinks } from '../../lib/article'
 import Mini from './mini'
-
 import Clipboard from 'clipboard'
-
 import Modalimage from './modalimage'
 
-
-    export default {
-
-        components:{
-            Mini,
-            Modalimage
-        },  
-        data () {
-          return {
-             showFullImage: false,
-             imageHeight: null,
-             groupedImageIndex: 0,
-             images: []
-          }
-        },
-        ready (){
-
-          // this.$route.query.article = this.activeCall.properties.label.value
-
-
-          new Clipboard('.copy-btn');
-
-          if (!this.$route.query.article){
-            this.$route.router.go({
-                query: { article: this.activeCall.properties.wikiPageID.value }
-            });
-            this.getListOfImages();
-          }else{
-            this.getArticleOnLoad();
-            
-          } 
-
-        },
-        vuex: {
-          getters: {
-            showModalInfo: state => state.showModal,
-            showModalImageInfo: state => state.showModalWithImage,
-            activeCall: state => state.activeCall,
-            favoritesList: state => state.favoritesList,
-            noArticle: state => state.noArticle
-          },
-          actions: {
-            showModal,
-            saveToFavorites,
-            deleteFavoriteByName,
-            updateActiveCall,
-            gotArticleOnLoad,
-            articleToggle,
-            showModalImage
-          }
-        },
-         
-        computed: {
-          groupedImages(){
-            if (this.activeCall.properties.groupImages && this.activeCall.properties.groupImages.length > 0) {
-              return this.activeCall.properties.groupImages;
-            }
-
-            return [this.activeCall.properties.image.value];
-          },
-          hasGroupedImages(){
-            return this.groupedImages.length > 1;
-          },
-          currentImageUrl(){
-            return this.groupedImages[this.groupedImageIndex] || this.activeCall.properties.image.value;
-          },
-          postInfo(){
-            var self = this;
-            var postInfo = {}
-
-            postInfo.title = self.activeCall.properties.label.value;
-            postInfo.url = self.activeCall.properties.link.value
-
-            postInfo.url = "https://www.leapspotleap.com/#!/map?article=" + self.activeCall.properties.wikiPageID.value
-
-            postInfo.url = encodeURIComponent(postInfo.url);
-
-            return postInfo;
-
-          },
-          getUrlToCopy(){
-
-            var url = "https://www.leapspotleap.com/#!/map?article=" + this.activeCall.properties.wikiPageID.value
-            
-            return url;
-          }
-        },
-        methods:{
-          previousGroupedImage: function () {
-            if (!this.hasGroupedImages) {
-              return;
-            }
-
-            this.groupedImageIndex = this.groupedImageIndex === 0 ? this.groupedImages.length - 1 : this.groupedImageIndex - 1;
-          },
-
-          nextGroupedImage: function () {
-            if (!this.hasGroupedImages) {
-              return;
-            }
-
-            this.groupedImageIndex = this.groupedImageIndex === this.groupedImages.length - 1 ? 0 : this.groupedImageIndex + 1;
-          },
-
-          getListOfImages: function () {
-
-            var self = this;
-
-            var url2 = "https://en.wikipedia.org/w/api.php?action=parse&prop=images&pageid="  + self.activeCall.properties.wikiPageID.value + "&format=json"
-
-            this.$http.jsonp(url2).
-            then(function (response) {
-
-                console.log("list of images: ", response);
-
-                this.pushImagesToList(response.data.parse.images);
-
-              }, function (response) {
-
-                
-            });
-
-          },
-          pushImagesToList: function (list){
-
-              var self = this;
-
-              var imgList = list;
-
-              imgList.forEach(function(img) {
-
-              var url = "https://commons.wikimedia.org/wiki/Special:FilePath/" 
-
-              var name = img.split(".");
-
-              var type = name[name.length - 1]
-              
-              if ( type != "svg"){
-                var file = img;
-
-                var fullURL = url + file + "?width=600"
-
-                self.images.push(fullURL);
-
-                console.log(img);
-
-              }   
-            }); 
-
-
-            },
-
-          getSocialObject: function (){
-
-            var postInfo = {}
-
-            postInfo.title = this.activeCall.properties.label.value;
-            // postInfo.url = self.activeCall.properties.link.value
-
-            postInfo.url = "https://www.leapspotleap.com/#!/map?article=" + self.activeCall.properties.wikiPageID.value
-
-            postInfo.url = "https://twitter.com/intent/tweet?url=" + self.activeCall.properties.wikiPageID.value;
-
-            return postInfo.url;
-
-
-          },
-
-          itemExistInFavorites: function(favList, item){
-
-            var foundFav = true;
-
-            favList.forEach(function(fav) {
-              if(fav.properties.label.value === item.properties.label.value){
-                  // return true;
-                  return foundFav = false
-              }
-
-            });
-
-            return foundFav;
-
-          },
-          getArticleOnLoad: function (){
-
-            var self = this;
-
-            var query = "SELECT ?label ?abstract ?lat ?lng ?link ?thumbnail ?image ?wikiPageID WHERE {?res dbo:abstract ?abstract . ?res rdfs:label ?label .?res geo:lat ?lat .?res geo:long ?lng .?res foaf:isPrimaryTopicOf ?link .?res dbo:thumbnail ?thumbnail .?res foaf:depiction ?image . ?res dbo:wikiPageID ?wikiPageID filter(lang(?abstract)='en' && lang(?label)='en' && ?wikiPageID="+ this.$route.query.article + ")}"
-
-            this.$http({
-              url: "https://dbpedia.org/sparql/?default-graph-uri=http://dbpedia.org", 
-              method: 'GET',
-              type: 'jsonp',
-              data: {
-                  query: query
-              }
-              }).then(function (response) {
-
-                if (response.data.results.bindings.length > 0) {
-
-                  // console.log("Get article: ", response);
-
-                   var obj = {}
-
-                   obj.type = "Feature";
-                   obj.geometry = {};
-                   obj.geometry.type = "Point";
-                   obj.properties = {};
-                   obj.geometry.coordinates = [];
-                      
-
-                      obj.geometry.coordinates.push(parseFloat(response.data.results.bindings[0].lng.value));
-                      obj.geometry.coordinates.push(parseFloat(response.data.results.bindings[0].lat.value));
-                      obj.properties = response.data.results.bindings[0]
-
-                      obj.properties.idx = response.data.results.bindings[0].label.value
-
-                      var publicCalls = {
-                          "type": "FeatureCollection",
-                          "features": []
-                        }
-
-                        publicCalls.features.push(obj);
-
-
-                        this.gotArticleOnLoad(publicCalls);
-
-
-                        this.updateActiveCall(obj);
-
-                        this.getListOfImages();
-
-
-                }else{
-                  // console.log("No Article");
-
-                  self.articleToggle();
-
-                  setTimeout(function(){ 
-                    self.showModal();
-                    self.articleToggle();
-                  }, 5000);
-
-                }
-                }, function (response) {
-
-                self.articleToggle();
-
-                  setTimeout(function(){ 
-                    self.showModal();
-                    self.articleToggle();
-                  }, 5000);
-
-            });
-
-          }
-
-        },  
-        watch:{
-          'activeCall': function(){
-            this.groupedImageIndex = 0;
-          }
-        }
-
-    };
+export default {
+  components: { Mini, Modalimage },
+  data() {
+    return { groupedImageIndex: 0, images: [] }
+  },
+  vuex: {
+    getters: {
+      showModalImageInfo: state => state.showModalWithImage,
+      activeCall: state => state.activeCall,
+      favoritesList: state => state.favoritesList,
+      favoritesNotSaved: state => state.favoritesNotSaved,
+      mapError: state => state.mapError
+    },
+    actions: { saveToFavorites, deleteFavoriteByName, showModalImage }
+  },
+  ready() {
+    this._clipboard = new Clipboard(this.$el.querySelector('.copy-btn'))
+    this.getListOfImages()
+  },
+  beforeDestroy() {
+    if (this._clipboard) this._clipboard.destroy()
+  },
+  computed: {
+    articleId() {
+      const id = this.activeCall.properties.wikiPageID
+      return id && id.value
+    },
+    saved() {
+      return this.favoritesList.some(item => item.properties.idx === this.activeCall.properties.idx)
+    },
+    groupedImages() {
+      const props = this.activeCall.properties
+      return props.groupImages && props.groupImages.length ? props.groupImages : [props.image.value]
+    },
+    hasGroupedImages() {
+      return this.groupedImages.length > 1
+    },
+    currentImageUrl() {
+      const url = this.groupedImages[this.groupedImageIndex] || ''
+      return url.replace(/^http:/, 'https:') + (url.indexOf('Special:FilePath/') !== -1 ? '?width=600' : '')
+    },
+    getUrlToCopy() {
+      return validId(this.articleId) ? mapUrl(this.articleId) : this.activeCall.properties.link.value
+    },
+    links() {
+      return shareLinks(this.getUrlToCopy, this.activeCall.properties.label.value)
+    }
+  },
+  methods: {
+    toggleBookmark() {
+      if (this.saved) this.deleteFavoriteByName(this.activeCall.properties.idx)
+      else this.saveToFavorites(this.activeCall)
+    },
+    previousGroupedImage() {
+      this.groupedImageIndex = (this.groupedImageIndex + this.groupedImages.length - 1) % this.groupedImages.length
+    },
+    nextGroupedImage() {
+      this.groupedImageIndex = (this.groupedImageIndex + 1) % this.groupedImages.length
+    },
+    getListOfImages() {
+      const id = this.articleId
+      if (!validId(id)) return
+      this.$http.get('https://en.wikipedia.org/w/api.php', {
+        action: 'parse', prop: 'images', pageid: id, format: 'json', origin: '*'
+      }).then(response => {
+        const data = response.data.parse
+        if (!data || !Array.isArray(data.images) || id !== this.articleId) return
+        this.images = data.images.filter(name => !/\.svg$/i.test(name)).map(name =>
+          'https://commons.wikimedia.org/wiki/Special:FilePath/' + encodeURIComponent(name) + '?width=600')
+      }, () => { /* The article remains readable without its gallery. */ })
+    }
+  }
+}
 </script>
 
 
@@ -457,7 +244,26 @@ import Modalimage from './modalimage'
     position: relative;
 }
 
-.modal-full-wrapper button {
+.articleActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 20px;
+}
+
+.articleActions a, .articleActions button, .modal-full-wrapper .gallery {
+  padding: 5px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font-size: inherit;
+}
+
+.modal-full-wrapper .gallery {
+  font-size: 30px;
+}
+
+.modal-full-wrapper .copy-btn {
 
   width: 32px;
   margin-left: 46.5%;

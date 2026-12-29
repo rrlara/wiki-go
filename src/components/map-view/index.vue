@@ -1,17 +1,17 @@
 <template>
 
     <div class="notification is-primary" v-show="showErrorMsg">
-      <button class="delete" @click="closeErrorMessage"></button>
+      <button class="delete" aria-label="Dismiss message" @click="closeErrorMessage"></button>
       Ay caramba! There was an error. Try again.
     </div>
 
     <div class="notification is-primary" v-show="showTooZoomedOutMsg">
-      <button class="delete" @click="closeTooZoomedOutMessage"></button>
+      <button class="delete" aria-label="Dismiss message" @click="closeTooZoomedOutMessage"></button>
       Oops! Zoom in some more or search for a location. Try again!!
     </div>
 
     <div class="notification is-primary location-notification" v-show="showLocationError">
-      <button class="delete" @click="closeLocationMessage"></button>
+      <button class="delete" aria-label="Dismiss message" @click="closeLocationMessage"></button>
       {{locationErrorMessage}}
     </div>
 
@@ -21,7 +21,7 @@
 
     <!-- <div class="spinner" v-show="mapHasNotLoaded"></div> -->
 
-    <div class="sideBarMenu">
+    <div class="sideBarMenu" v-show="showSidebar">
       
       <aside class="menu">
         <ul class="menu-list">
@@ -57,28 +57,25 @@
         </div>
     </div>​
 
-  <div class="map-view" :class="{'layout-blur': isSearching || showModalInfo || showFavorites || showShare || mapHasNotLoaded || showHome}">
+  <div class="map-view" :class="{'map-unavailable': mapFailure, 'layout-blur': isSearching || showModalInfo || showFavorites || showShare || mapHasNotLoaded || showHome}">
 
-  <map></map>
-
-  <div class="menuButton rightIcons" @click="toggleSidebar">
-    <i class="fa fa-bars" aria-hidden="true" v-show="!showSidebar"></i>
-    <i class="fa fa-times" aria-hidden="true" v-else></i>
-  </div>
-
-  <div class="searchButton rightIcons" @click="toggleSearch" v-show="hideStuff">
+  <button class="menuButton rightIcons" aria-label="About" :aria-expanded="showSidebar ? 'true' : 'false'" @click="toggleSidebar">
+    <i class="fa" :class="showSidebar ? 'fa-times' : 'fa-bars'" aria-hidden="true"></i>
+  </button>
+  <button class="searchButton rightIcons" aria-label="Search places" @click="toggleSearch" v-show="hideStuff && !mapFailure && !mapHasNotLoaded">
     <i class="fa fa-search" aria-hidden="true"></i>
-  </div>
-
-  <div class="shareButton rightIcons" @click="toggleShare" v-show="hideStuff">
-    <i class="fa fa-share-alt" aria-hidden="true"></i>
-  </div>
-
-  <div class="favoritesButton rightIcons" @click="toggleFavorites" v-show="hideStuff">
+  </button>
+  <button class="favoritesButton rightIcons" aria-label="Favorites" @click="toggleFavorites" v-show="hideStuff">
     <i class="fa fa-bookmark" aria-hidden="true" :class="{activeFavorites: favCount}"></i>
+  </button>
+  <button class="shareButton rightIcons" aria-label="Share" @click="toggleShare" v-show="hideStuff">
+    <i class="fa fa-share-alt" aria-hidden="true"></i>
+  </button>
+  <div class="mapFailure" role="alert" v-if="mapFailure">
+    <p>{{mapFailure}}</p>
+    <button @click="retry">Retry</button>
   </div>
-
-    
+  <map v-show="!mapFailure"></map>
   </div>
 </template>
 
@@ -106,6 +103,7 @@ export default {
       showLocationError: state => state.showLocationError,
       locationErrorMessage: state => state.locationErrorMessage,
       mapHasNotLoaded: state => state.mapHasNotLoaded,
+      mapFailure: state => state.mapError,
       showHome: state => state.showHome,
       showSidebar: state => state.sidebarShow,
       favoritesList: state => state.favoritesList
@@ -159,6 +157,9 @@ export default {
     }
   },
   methods: {
+    retry() {
+      window.location.reload()
+    },
     closeErrorMessage (){
         var self = this;
         self.toggleError();
@@ -200,7 +201,7 @@ export default {
     transform: translate(-50%, -50%);
     z-index: 1000;
     text-align: center;
-}​
+}
 
 .map-view {
     position: fixed;
@@ -209,7 +210,6 @@ export default {
     bottom:0;
     right:0;
     z-index: 0;
-    background-color: gray;
 }
 .map-view #map {
     position: fixed;
@@ -492,7 +492,25 @@ export default {
   }
 }
 
+.map-unavailable {
+  background: #343434;
+}
+
+.mapFailure {
+  margin: 25vh auto 0;
+  color: white;
+  max-width: 420px;
+  padding: 30px 65px;
+  text-align: center;
+}
+
+.mapFailure button {
+  margin: 15px;
+  padding: 8px 18px;
+}
+
 .menuButton{
+  border: 0;
   position: absolute;
   top: 20px;
   left: 20px;

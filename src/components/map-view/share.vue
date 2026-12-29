@@ -10,13 +10,12 @@
     <div class="shareListContainer">
       <ul>
 
-          <li v-twitter>
-              <span class="name"><i class="fa fa-twitter" aria-hidden="true"></i> twitter</span>
-          </li>
-          <li :class="" v-facebook>
-              <span class="name"><i class="fa fa-facebook" aria-hidden="true"></i> facebook</span>
-          </li>
-
+          <li><a :href="links.twitter" target="_blank" rel="noopener">
+            <span class="name"><i class="fa fa-twitter" aria-hidden="true"></i> Twitter</span>
+          </a></li>
+          <li><a :href="links.facebook" target="_blank" rel="noopener">
+            <span class="name"><i class="fa fa-facebook" aria-hidden="true"></i> Facebook</span>
+          </a></li>
       </ul>
     </div>
 
@@ -26,135 +25,13 @@
 </template>
 <script>
 
-import { searchChangeLocation, 
-        isSearching, 
-        resetWikiData, 
-        saveSearchPlace, 
-        fecthRecentSearch,
-        deleteFavorite,
-        clearAllFavorite
-
-         } from '../../vuex/actions'
-
-var favMap;
-
+import { mapUrl, shareLinks } from '../../lib/article'
 
 export default {
-  name: "share",
-  // mixins: [VueshareMixin],
-  vuex: {
-    getters: {
-      publicCalls: state => state.publicCalls,
-      previousSearch: state => state.recentSearch,
-      shareList: state => state.shareList,
-      myLocation: state => state.myLocation,
-      foundMe: state => state.foundMe
-    },
-    actions:{
-      searchChangeLocation,
-      isSearching,
-      resetWikiData,
-      saveSearchPlace,
-      fecthRecentSearch,
-      deleteFavorite,
-      clearAllFavorite
-    }
-  },
-  ready(){
-    var self = this; 
-  },
-  data () {
-    return {
-      current: -1,
-      loading: false,
-      activeFavMap: false,
-      activeFav: null,
-      shareList: ["twitter", "facebook"]
-    }
-  },
-  watch:{
-
-    'activeFav': function(){
-
-
-      if (this.activeFav == null){
-        favMap.getSource('favPoint').setData({
-                          "type": "FeatureCollection",
-                          "features": []
-                        });
-      }else{
-
-        var self = this;
-      
-      var point = {
-            "type": "Point",
-            "coordinates": [self.activeFav.geometry.coordinates[0], self.activeFav.geometry.coordinates[1]]
-          };
-
-          favMap.getSource('favPoint').setData(point);
-
-          favMap.panTo([self.activeFav.geometry.coordinates[0], self.activeFav.geometry.coordinates[1]],
-                {
-                  zoom: 10,
-                });
-
-      }
-
-      
-
-
-    }
-
-
-  },
+  name: 'Share',
   computed: {
-    favList: function (){
-      var self = this;
-      return self.shareList;
-    },
-    hasItems () {
-      var self = this;
-      return this.shareList.length > 0
-    },
-  },
-  methods: {
-
-    updateDistances: function(fav){
-          var self = this;
-          var callLocation = {
-              latitude: fav.geometry.coordinates[1],
-              longitude: fav.geometry.coordinates[0]
-          }
-
-          return Distance.getDistances(callLocation, this.myLocation) + ' mi'
-        
-      },
-
-    deleteFav () {
-      this.activeFav = null;
-    },
-  
-    setActive (index) {
-      this.current = index
-    },
-
-    activeClass (fav) {
-      return {
-        active: this.activeFav == fav
-      }
-    },
-
-    hit (fav) {
-    
-      var self = this;
-
-      self.activeFav = fav;
-
-      
-    },
-    makeFavMapActive (){
-      this.activeFavMap = true;
-      favMap.resize();
+    links() {
+      return shareLinks(mapUrl(), 'Search Wikipedia articles around you')
     }
   }
 }
@@ -171,7 +48,7 @@ export default {
 }
 
 .shareListContainer{
-  height: calc(100% - 207px);
+  height: calc(100% - 36px);
   overflow: auto;
   width: 100%;
 }
@@ -204,8 +81,12 @@ export default {
   z-index: 1000;
 }
 
-.share li {
+.share li a {
+  display: block;
   padding: 20px 26px;
+}
+
+.share li {
   border-bottom: 1px solid #ccc;
   cursor: pointer;
 }
