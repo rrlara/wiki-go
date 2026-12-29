@@ -180,6 +180,7 @@ async function race(browser) {
   await choose(p, 'London')
   await p.tap(find)
   await p.waitForSelector(preview, {timeout: 20000})
+  assert.equal(await p.innerText('.explorer h1'), 'London')
   assert.equal(queries.length, 2)
   assert.match(queries[1], /\?lng > -0\./)
   const late = p.waitForResponse('https://dbpedia.org/sparql**')

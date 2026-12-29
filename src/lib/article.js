@@ -70,7 +70,8 @@ export function nearbyArticles(bounds) {
       action: 'query', generator: 'geosearch', ggslimit: 50,
       ggsbbox: [center.lat + lat, center.lng - lng, center.lat - lat, center.lng + lng].join('|'),
       // Extracts limit the number of places returned. Fetch those when the reader opens.
-      prop: 'coordinates|pageimages|description', piprop: 'thumbnail', pithumbsize: 640,
+      prop: 'coordinates|pageimages|description', colimit: 50, pilimit: 50,
+      piprop: 'thumbnail', pithumbsize: 640,
       format: 'json', origin: '*'
     }
   }).then(response => {

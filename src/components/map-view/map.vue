@@ -199,7 +199,7 @@ export default {
     })
     map.on('moveend', () => {
       // Mapbox 0.24 emits moveend on resize even during a flyTo animation.
-      if (map.isEasing()) return
+      if (this._startingFlight || map.isEasing()) return
       if (this.queued) this.getData()
       const center = map.getCenter()
       if (this.areaName && this.changeLocation) {
@@ -298,8 +298,11 @@ export default {
     moveTo(options) {
       this.queued = false
       if (!this.readyForSearch) return
+      // resize() fires moveend synchronously at the old center, before flyTo starts.
+      this._startingFlight = true
       this.resizeSoon()
       this._map.flyTo(options)
+      this._startingFlight = false
     },
     viewKey() {
       const center = this._map.getCenter()
