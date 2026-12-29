@@ -117,13 +117,25 @@ export default {
   },
   ready() {
     document.addEventListener('keydown', this.onKey)
+    // Some iOS web views ignore the viewport scale limit. Let Mapbox handle
+    // touches first, then cancel only the browser's multi-touch default.
+    this.$el.addEventListener('gesturestart', this.preventPageZoom, {passive: false})
+    this.$el.addEventListener('gesturechange', this.preventPageZoom, {passive: false})
+    this.$el.addEventListener('touchmove', this.preventPageZoom, {passive: false})
     this.openRouteArticle()
   },
   beforeDestroy() {
     document.removeEventListener('keydown', this.onKey)
+    this.$el.removeEventListener('gesturestart', this.preventPageZoom)
+    this.$el.removeEventListener('gesturechange', this.preventPageZoom)
+    this.$el.removeEventListener('touchmove', this.preventPageZoom)
     this.lookup++
   },
   methods: {
+    preventPageZoom(event) {
+      if (event.type === 'touchmove' && event.touches.length < 2) return
+      if (event.cancelable) event.preventDefault()
+    },
     dismiss() {
       if (this.showModalImageInfo) this.showModalImage()
       else if (this.showModalInfo) this.closeArticle()

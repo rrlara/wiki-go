@@ -255,6 +255,62 @@ async function explore(browser) {
   console.log('PASS photo pins, swipe, list/grid, saved state, gallery, layer switch, rotation')
 }
 
+async function zoom(browser) {
+  const p = await setup(browser)
+  const bounds = []
+  await p.route('**/w/api.php*pageids=12103*', route => route.fulfill({
+    headers, json: {query: {pages: {
+      12103: {pageid: 12103, title: 'Golden Gate Bridge', extract: 'A long article. '.repeat(200)}
+    }}}
+  }))
+  await p.route('https://dbpedia.org/sparql**', route => {
+    const query = new URL(route.request().url()).searchParams.get('query')
+    const [west, east, south, north] = [...query.matchAll(/\?(?:lng|lat) [<>] ([-.\d]+)/g)]
+      .map(match => Number(match[1]))
+    bounds.push({width: east - west, height: north - south})
+    return route.fulfill({headers, json: rows('Seattle', seattle, 0)})
+  })
+  await p.goto(map)
+  await healthy(p)
+  const session = await p.context().newCDPSession(p)
+  async function pinch(y) {
+    const send = (type, distance) => session.send('Input.dispatchTouchEvent', {
+      type, touchPoints: distance ? [{x: 195 - distance, y, id: 1}, {x: 195 + distance, y, id: 2}] : []
+    })
+    await send('touchStart', 40)
+    for (let d = 50; d <= 130; d += 10) await send('touchMove', d)
+    await send('touchEnd')
+    assert.equal(await p.evaluate(() => visualViewport.scale), 1)
+  }
+  await p.tap('.desktopViewButton')
+  await p.waitForFunction(() => document.querySelector('.abstract')?.innerText.length > 2000)
+  await pinch(230)
+  const scroll = (type, y) => session.send('Input.dispatchTouchEvent', {
+    type, touchPoints: y ? [{x: 180, y}] : []
+  })
+  await scroll('touchStart', 680)
+  for (let y = 660; y >= 460; y -= 20) await scroll('touchMove', y)
+  await scroll('touchEnd')
+  await p.waitForFunction(() => document.querySelector('.reader').scrollTop > 0)
+  assert.equal(await p.evaluate(() => document.querySelector('.reader').dispatchEvent(
+    new Event('gesturestart', {bubbles: true, cancelable: true})
+  )), false)
+  await p.tap('.modalClose')
+  await p.tap(find)
+  await p.waitForSelector('.empty')
+  await p.tap('.searchAgain')
+  const zoomBefore = await p.evaluate(() => Number(localStorage.launchLocation.split(',')[2]))
+  await pinch(520)
+  await p.waitForFunction(z => Number(localStorage.launchLocation.split(',')[2]) > z, zoomBefore)
+  await p.tap(find)
+  await p.waitForSelector('.empty')
+  assert.equal(bounds.length, 2)
+  assert.ok(bounds[1].width > 0 && bounds[1].width < bounds[0].width)
+  assert.ok(bounds[1].height > 0 && bounds[1].height < bounds[0].height)
+  await p.verify()
+  console.log('PASS page stays at 1x, reader scrolls, map pinch narrows article search bounds')
+}
+
 async function touch(browser) {
   const p = await setup(browser, 568, 320)
   await p.goto(map)
@@ -335,7 +391,7 @@ async function run() {
     map = root + '#!/map'
     article = map + '?article=17187778'
     browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-swiftshader']})
-    for (const check of [sharing, stress, race, touch, startup, explore]) {
+    for (const check of [zoom, sharing, stress, race, touch, startup, explore]) {
       await check(browser)
     }
   } finally {
